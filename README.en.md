@@ -31,7 +31,7 @@ Get the latest APK from the [Releases](https://github.com/liuyouwu1999/NovaX-Pla
 
 Requires Android 8.0 (API 26) or later. Every release ships with SHA-256 checksums so you can verify your download.
 
-Access to GitHub from mainland China may require solving network reachability on your own.
+Access to GitHub from mainland China may require solving network reachability on your own. In-app update downloads automatically try GitHub acceleration mirrors first (gh-proxy.com → ghfast.top), move on to the next source whenever one fails, stalls, or delivers a file that does not match the official checksum, and fall back to the direct GitHub URL last. Every package is verified against the official SHA-256 checksums, and a mismatch is never installed.
 
 Note: the in-app update checker depends on the Release asset naming `NovaX-<version>-<abi>.apk` and the tag `v<version>` — please do not change these.
 

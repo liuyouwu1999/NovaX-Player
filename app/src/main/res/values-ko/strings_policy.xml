@@ -23,13 +23,13 @@
     <string name="policy_p2_p2">개발자는 위 데이터에 접근할 수 없으며, 본 앱에는 텔레메트리나 보고 채널도 없습니다.</string>
     <string name="policy_p2_p3">프라이버시 잠금: 활성화하면 잠금 PIN이 암호화되어 본 앱의 개인 디렉터리에만 저장됩니다. 잠금 범위의 시청 기록과 즐겨찾기는 암호문으로 저장되며, 잠금 규칙은 기기를 벗어나지 않습니다(백업·업로드 없음).</string>
     <string name="policy_p2_p4">생체 인식: 지문/얼굴 잠금 해제는 Android 시스템의 BiometricPrompt를 호출해 로컬에서만 인증을 수행하며, 본 앱은 생체 인식 데이터를 수집·저장·전송하지 않습니다. 관련 권한을 거부하면 지문/얼굴 잠금 해제를 사용할 수 없고 PIN 잠금 해제는 계속 사용할 수 있습니다.</string>
-    <string name="policy_p3_t">3. 사용자가 직접 구성하는 네트워크 기능</string>
-    <string name="policy_p3_p1">본 앱의 네트워크 요청은 모두 사용자의 기기에서 사용자가 직접 구성한 대상으로 직접 전송되며, 개발자의 어떠한 중계도 거치지 않습니다:</string>
+    <string name="policy_p3_t">3. 네트워크 연결 및 데이터 전송 경로</string>
+    <string name="policy_p3_p1">본 앱의 네트워크 요청은 모두 사용자의 기기에서 아래 각 기능에 안내된 대상 서버로 직접 전송되며, 개발자의 어떠한 중계도 거치지 않습니다:</string>
     <string name="policy_p3_p2">· SMB / WebDAV / SFTP / Jellyfin 소스: 입력한 서버에 연결합니다. 자격 증명은 기기에만 저장됩니다.</string>
     <string name="policy_p3_p3">· TMDB 스크래핑(선택 기능): 직접 등록하여 입력한 API Key를 통해 포스터와 영상 메타데이터 요청이 기기에서 api.themoviedb.org와 image.tmdb.org로 직접 전송됩니다(상대 서버에 사용자의 IP 주소가 표시됨).</string>
     <string name="policy_p3_p4">· 캐스팅: 로컬 네트워크 안에서 기기 검색 및 제어 명령을 보냅니다. 캐스팅 중에는 본 앱이 랜 내 임의 주소로 TV에 재생 스트림을 제공합니다(랜 내부 전용, 캐스팅 중지 시 즉시 닫힘).</string>
     <string name="policy_p3_p5">· 네트워크 직접 재생(직접 링크): 열려는 주소에 직접 연결합니다.</string>
-    <string name="policy_p3_p6">· 업데이트 확인: 앱 시작 시(끌 수 있는 옵션) 또는 「업데이트 확인」을 누를 때 기기가 GitHub 공개 API(api.github.com)에 직접 연결해 최신 릴리스를 조회하고, 업데이트 패키지는 GitHub 다운로드 서버에서 내려받습니다. 이 과정에서 사용자 데이터는 전송되지 않습니다.</string>
+    <string name="policy_p3_p6">· 업데이트 확인: 앱 시작 시(끌 수 있는 옵션) 또는 「업데이트 확인」을 누를 때 기기가 GitHub 공개 API(api.github.com)에 직접 연결해 최신 릴리스를 조회합니다. 업데이트 패키지는 먼저 제3자 GitHub 가속 미러(gh-proxy.com, ghfast.top)를 통해 내려받으며, 한 소스가 실패하거나 진행이 없으면 자동으로 다음 소스로 넘어가고 마지막에 GitHub 다운로드 서버로 돌아갑니다. 내려받은 패키지는 GitHub에 공개된 SHA-256 체크섬으로 검증되며 일치하지 않으면 설치되지 않습니다. 이 과정에서 계정이나 기기 식별 정보는 전송되지 않지만, 접속하는 서버(GitHub 또는 가속 미러)에는 IP 주소가 노출됩니다.</string>
     <string name="policy_p4_t">4. 평문 트래픽 안내</string>
     <string name="policy_p4_p1">본 앱은 http 프로토콜의 NAS 및 직접 링크 소스를 지원합니다(많은 가정용 NAS는 https를 제공하지 않음). 평문 프로토콜 사용 시 전송 내용(계정·비밀번호와 재생 내용 포함)이 같은 네트워크 안의 제3자에게 가로채일 수 있으며, SFTP/SMB의 암호화 강도는 사용자 서버 설정에 따라 달라집니다. 신뢰할 수 있는 네트워크에서 사용하거나 암호화 프로토콜을 우선 선택해 주십시오.</string>
     <string name="policy_p5_t">5. 권한 목록과 용도</string>

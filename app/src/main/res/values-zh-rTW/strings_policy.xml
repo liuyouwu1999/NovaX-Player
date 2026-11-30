@@ -23,13 +23,13 @@
     <string name="policy_p2_p2">開發者無法存取上述資料；本應用也沒有任何遙測或上報通道。</string>
     <string name="policy_p2_p3">隱私鎖：啟用後，鎖定的 PIN 碼以加密形式僅儲存在本應用私有目錄；鎖定範圍內的觀看紀錄與收藏以密文儲存；鎖定規則不出設備（不備份、不上傳）。</string>
     <string name="policy_p2_p4">生物辨識：指紋/臉部解鎖僅呼叫 Android 系統的 BiometricPrompt 在本地完成驗證，本應用不收集、不儲存、不上傳任何生物特徵資料。拒絕相關權限時指紋/臉部解鎖不可用，PIN 解鎖仍可正常使用。</string>
-    <string name="policy_p3_t">三、由您主動配置的網路功能</string>
-    <string name="policy_p3_p1">本應用的網路請求均由您的設備直接發往您自行配置的目標，不經過開發者任何中轉：</string>
+    <string name="policy_p3_t">三、網路連線與資料去向</string>
+    <string name="policy_p3_p1">本應用的網路請求均由您的設備直接發往下列各功能所述的目標伺服器，不經過開發者任何中轉：</string>
     <string name="policy_p3_p2">· SMB / WebDAV / SFTP / Jellyfin 源：連線您填寫的伺服器，憑據僅存本機；</string>
     <string name="policy_p3_p3">· TMDB 刮削（可選功能）：您自行註冊並填入 API Key 後，海報與影視元資料請求由設備直發 api.themoviedb.org 與 image.tmdb.org（對方伺服器可見您的 IP 地址）；</string>
     <string name="policy_p3_p4">· DLNA 投放：在區域網內發送設備發現與控制指令；投放時本應用會在區域網內以隨機地址向電視提供播放內容流（僅限區域網，停止投放即關閉）；</string>
     <string name="policy_p3_p5">· 網路播放直鏈：直接連線您開啟的地址。</string>
-    <string name="policy_p3_p6">· 檢查更新：應用啟動（可關閉）或您手動點擊時，設備直連 GitHub 公開接口（api.github.com）查詢最新版本號；點擊下載時從 GitHub 下載伺服器獲取安裝包。此過程不傳輸任何使用者資料。</string>
+    <string name="policy_p3_p6">· 檢查更新：應用啟動（可關閉）或您手動點擊時，設備直連 GitHub 公開接口（api.github.com）查詢最新版本號；點擊下載時優先經第三方 GitHub 加速鏡像（gh-proxy.com、ghfast.top）獲取安裝包，某個來源失敗或長時間無進度時自動切換，最後回退 GitHub 下載伺服器。下載完成後按 GitHub 官方公布的 SHA-256 校驗和驗證安裝包，不一致不會安裝。此過程不上傳任何帳號或設備標識資訊，但所連接的伺服器（GitHub 或加速鏡像）會看到您的 IP 位址。</string>
     <string name="policy_p4_t">四、明文流量提示</string>
     <string name="policy_p4_p1">本應用支援 http 協議的 NAS 與直鏈源（許多家庭 NAS 不提供 https）。使用明文協議時，傳輸內容（含您的帳號密碼與播放內容）在鏈路上可能被同一網路內的第三方截獲；SFTP/SMB 的加密強度取決於您伺服器的配置。請在可信網路中使用，或優先選擇加密協議。</string>
     <string name="policy_p5_t">五、權限清單與用途</string>

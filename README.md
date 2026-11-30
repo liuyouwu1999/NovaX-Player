@@ -31,7 +31,7 @@ Android 本地与网络视频播放器。支持 SMB、SFTP、WebDAV、Jellyfin �
 
 系统要求 Android 8.0（API 26）及以上。每个 Release 附有 SHA-256 校验和，下载后可以比对。
 
-中国大陆网络环境访问 GitHub 可能需要自行解决可达性。
+中国大陆网络环境访问 GitHub 可能需要自行解决可达性。应用内下载更新包会自动优先走 GitHub 加速镜像（gh-proxy.com → ghfast.top），某个源失败、长时间无进度或下载内容与官方校验和不符时自动换下一个，最后回退官方直连；每个包都按官方 SHA-256 校验，校验不过不会安装。
 
 注意：应用内检查更新依赖 Release 资产命名 `NovaX-<版本>-<架构>.apk` 与 tag `v<版本>`，请勿变更。
 

@@ -1,6 +1,7 @@
 package com.novax.app.data.update
 
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 
@@ -13,6 +14,12 @@ internal val KEY_UPDATE_AUTO_CHECK = booleanPreferencesKey("novax_update_auto_ch
 internal val KEY_UPDATE_LAST_CHECK_MILLIS = longPreferencesKey("novax_update_last_check_millis")
 internal val KEY_UPDATE_DOWNLOAD_ID = longPreferencesKey("novax_update_download_id")
 internal val KEY_UPDATE_PENDING_VERSION = stringPreferencesKey("novax_update_pending_version")
+
+/**
+ * 2026-11-24 下载源级联：当前下载所用源下标（[UpdateDownloadSources]）。与 download_id 同写同清——
+ * 进程重启后的恢复模式靠它从「下一个源」续级联，而不是回头重试刚失败的源。旧版本升级上来无此键 → 按 0。
+ */
+internal val KEY_UPDATE_DOWNLOAD_SOURCE = intPreferencesKey("novax_update_download_source")
 
 /**
  * 2026-10-26「忽略此版本」：用户在弹窗点「忽略此版本」后记录的 release tag——自动检查

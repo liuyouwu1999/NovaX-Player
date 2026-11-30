@@ -21,6 +21,8 @@ data class UpdateDmState(
     val bytesSoFar: Long,
     val totalBytes: Long,
     val localPath: String?,
+    /** DownloadManager.COLUMN_REASON：PAUSED 时的暂停原因码——换源判定据此区分「等重试」与「等网络」 */
+    val reason: Int = 0,
 )
 
 /**
@@ -73,14 +75,29 @@ open class UpdateDownloader(private val context: Context) {
     private fun dm(): DownloadManager =
         context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
-    /** 入队下载；enqueue 前防御性删除同名残留（断点/损坏旧包不干扰本次下载） */
-    open fun enqueue(asset: NvReleaseAsset, versionName: String): Long {
-        File(context.getExternalFilesDir(null), "update/${asset.name}").delete()
-        val req = DownloadManager.Request(asset.url.toUri())
+    /**
+     * 入队下载。[source] = 下载源前缀（空=官方直连，见 [UpdateDownloadSources]）；[sourceIndex] 决定落盘名。
+     * 落盘名各源互异：取消下载后旧下载线程收尾时会再删一次同路径文件，同名会让新下载的文件被误删
+     * （spec 2026-11-24 §4.3），成功后再由 [completedFile] 改名归位。
+     * 入队前防御性删除本次落盘残留与旧待装包残留（断点/损坏旧包不干扰本次下载）。
+     */
+    open fun enqueue(
+        asset: NvReleaseAsset,
+        versionName: String,
+        source: String = "",
+        sourceIndex: Int = 0,
+    ): Long {
+        val base = context.getExternalFilesDir(null)
+        File(base, "$DIR/${asset.name}").delete()
+        val attemptName = UpdateDownloadSources.attemptFileName(asset.name, sourceIndex)
+        File(base, "$DIR/$attemptName").delete()
+        val req = DownloadManager.Request(UpdateDownloadSources.urlFor(source, asset.url).toUri())
+            // 显式 UA：系统下载器默认 UA 带机型与构建号，镜像与官方服务器都不必看到（spec §4.6）
+            .addRequestHeader("User-Agent", USER_AGENT)
             .setMimeType("application/vnd.android.package-archive")
             .setTitle(context.getString(R.string.update_dl_notif_title))
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(context, null, "update/${asset.name}")
+            .setDestinationInExternalFilesDir(context, null, "$DIR/$attemptName")
         return dm().enqueue(req)
     }
 
@@ -89,11 +106,14 @@ open class UpdateDownloader(private val context: Context) {
         dm().query(DownloadManager.Query().setFilterById(id)).use { c ->
             if (!c.moveToFirst()) return null
             val localUri = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
+            // reason 属非关键列：个别 ROM 取不到时按 0（未知暂停，不触发换源），不让轮询整体失败
+            val reasonCol = c.getColumnIndex(DownloadManager.COLUMN_REASON)
             return UpdateDmState(
                 status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
                 bytesSoFar = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
                 totalBytes = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
                 localPath = localUri?.let { Uri.parse(it).path },
+                reason = if (reasonCol >= 0) c.getInt(reasonCol) else 0,
             )
         }
     }
@@ -105,9 +125,23 @@ open class UpdateDownloader(private val context: Context) {
     open fun fileOf(state: UpdateDmState): File? = state.localPath?.let { File(it) }
 
     /**
+     * 下载完成后的待校验文件：把本次尝试文件（update/<资产名>.s<源下标>）改名为资产原名。
+     * 可重入——进程重启后重入时本次文件已归位（不在）、原名文件已在 → 直接返回原名文件。
+     * 两者皆无（或改名失败）→ null，调用方按校验失败处理（宁可不装）。
+     */
+    open fun completedFile(state: UpdateDmState, assetName: String): File? {
+        val attempt = fileOf(state)?.takeIf { it.parentFile != null } ?: return null
+        val canonical = File(attempt.parentFile, assetName)
+        if (attempt.name == assetName) return attempt
+        if (!attempt.exists()) return canonical.takeIf { it.exists() }
+        canonical.delete()
+        return if (attempt.renameTo(canonical)) canonical else null
+    }
+
+    /**
      * spec §2.5：`update/` 目录逐文件套清理策略，true 即删；
      * 发现 pendingVersion ≤ currentVersion（含 null=无待装）时同时清持久化键
-     * （明文「删除文件并清持久化键」：download_id / pending_version 不留陈账）。
+     * （明文「删除文件并清持久化键」：download_id / pending_version / download_source 不留陈账）。
      */
     open fun cleanup(pendingVersion: String?, currentVersion: String, activeId: Long?) {
         // active 现场 query 折成 Triple(id, status, 目标文件名)——策略按文件名比对
@@ -135,6 +169,7 @@ open class UpdateDownloader(private val context: Context) {
                     context.novaxUiPrefs.edit {
                         it.remove(KEY_UPDATE_DOWNLOAD_ID)
                         it.remove(KEY_UPDATE_PENDING_VERSION)
+                        it.remove(KEY_UPDATE_DOWNLOAD_SOURCE)
                     }
                 }
             }
@@ -151,5 +186,8 @@ open class UpdateDownloader(private val context: Context) {
 
     private companion object {
         const val DIR = "update"
+
+        /** 更新包请求的 UA：不带机型/构建号/版本号（见 [enqueue]） */
+        const val USER_AGENT = "NovaX-Player"
     }
 }
