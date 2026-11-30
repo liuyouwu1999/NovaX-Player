@@ -6,5 +6,5 @@ import org.junit.Test
 
 /** spec §1.4/§2：政策升版驱动老用户首启重征求（Review Focus 5） */
 class NvPolicyVersionTest {
-    @Test fun `本版政策升到 VERSION 3`() { assertEquals(3, NvPolicyText.VERSION) }
+    @Test fun `本版政策升到 VERSION 4`() { assertEquals(4, NvPolicyText.VERSION) }
 }

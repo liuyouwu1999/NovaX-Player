@@ -6,12 +6,10 @@ import com.novax.app.R
 /**
  * 隐私政策与用户协议文本结构（App 内唯一展示源）。
  *
- * 四语国际化起，正文全部改为字符串资源（四个语言目录下的 strings_policy.xml，键
+ * 四语国际化起，正文全部改为字符串资源（各语言目录下的 strings_policy.xml，键
  * policy_p{N}_t / policy_p{N}_p{M} 与 policy_ua{N}_*）；本文件只持有资源 ID，
  * 展示端用 stringResource/context.getString 解析。简体中文（values-zh-rCN）为
- * 合规基准文本，仓库根 PRIVACY.md / USER_AGREEMENT.md 以
- * values-zh-rCN/strings_policy.xml 为源人工同步，供下载页/仓库直接阅读——
- * 两处改动必须同一次提交。
+ * 合规基准文本；政策唯一对外载体即应用内正文与 README 的相关说明，改动须同一次提交。
  *
  * 合规口径（2026-10-25）：本应用不接入任何统计/广告/上报 SDK，全部数据仅存设备本地；
  * 文本以四部门《App违法违规收集使用个人信息行为认定方法》与主流商店审核要求为基线撰写。
@@ -19,8 +17,8 @@ import com.novax.app.R
 object NvPolicyText {
 
     /** 政策版本：收集范围/权限用途等重大变更时 +1，首启弹窗按此重新征求同意 */
-    const val VERSION = 3
-    const val LAST_UPDATED = "2026-10-25"
+    const val VERSION = 4
+    const val LAST_UPDATED = "2026-11-30"
 
     data class Section(@StringRes val title: Int, val paragraphs: List<Int>)
 
