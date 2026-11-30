@@ -24,9 +24,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * watch_history/favorites 各加 pathCipher 可空列（密文行约定：非 null ⇒ path=HMAC hex、
  * title=标题密文、pathCipher=路径密文；null ⇒ 旧明文行。MIGRATION_6_7 非破坏性迁移，
  * SQL 清单见 PrivacyDb7）。
+ * version 8（收藏页与NAS文件管理 T6）：favorites 加 sizeBytes 可空列（收藏时文件大小
+ * 快照，封面旁路缓存键用；文件夹恒 null；旧行 null 由收藏页 stat 兜底回填。
+ * MIGRATION_7_8 非破坏性迁移，可空无 DEFAULT 尾插与 v7 pathCipher 同款姿势）。
  * 2026-11-02 机构整改 spec §5：exportSchema=true，快照落 app/schemas/（经 KSP
  * room.schemaLocation 生成）。硬性规矩：以后每次 version bump 必须随附新快照 JSON 入库
- * （MigrationRobolectricTest 按 7.json 严格比对，无快照=新版本迁移无法校验即红）。
+ * （MigrationRobolectricTest 按最新快照严格比对，无快照=新版本迁移无法校验即红）。
  */
 @Database(
     entities = [
@@ -37,7 +40,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ScanStateEntity::class,
         PrivacyRuleEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class MediaDb : RoomDatabase() {
@@ -159,6 +162,17 @@ abstract class MediaDb : RoomDatabase() {
         }
 
         /**
+         * MediaDb v7 → v8（收藏页与NAS文件管理 T6）：favorites 加 sizeBytes（INTEGER 可空，
+         * 无 DEFAULT 尾插——与 v7 pathCipher 同款姿势）。非破坏性：仅加列，不动任何既有数据；
+         * 旧行 sizeBytes 为 null，由收藏页 stat 兜底/文件页列目录懒自愈回填（FavoriteDao.updateSizeBytes）。
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `favorites` ADD COLUMN `sizeBytes` INTEGER")
+            }
+        }
+
+        /**
          * 开库自愈（2026-09-18）：2026-09-15 起图片不入媒体库（MediaScanner 对 isImageFile 直接
          * continue），但旧版本已入库的 kind='IMAGE' 存量行只能靠"完整重扫成功后的对账"清除——
          * 升级后没重扫的用户会一直看到这批假条目（点开报容器解析失败，RM 兜底内核把单张 jpg
@@ -179,7 +193,10 @@ abstract class MediaDb : RoomDatabase() {
                     MediaDb::class.java,
                     DB_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                    )
                     .addCallback(PURGE_LEGACY_IMAGE_ROWS)
                     .build()
                     .also { instance = it }

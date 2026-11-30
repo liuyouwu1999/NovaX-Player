@@ -425,7 +425,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     // ── 长按菜单（C12 §4.4）──
 
     /** 加入/取消收藏（favorites 键与文件页同构：LOCAL=(null, 绝对路径)，其余=(sourceId, 源内路径)）。
-     *  隐私口径（Task 9 修复轮）：经 NvFavoriteDirect——双键查重，锁命中内容密文行落盘 */
+     *  隐私口径（Task 9 修复轮）：经 NvFavoriteDirect——双键查重，锁命中内容密文行落盘。
+     *  收藏页与NAS文件管理 T6：顺手记 sizeBytes 快照（media_items 行自带，免费）供收藏封面
+     *  旁路缓存键用；媒体库条目非目录，kind 维持 MOVIE 现状；键口径零改动 */
     fun toggleFavorite(item: MediaItemWithWatch) {
         viewModelScope.launch {
             runCatching {
@@ -439,6 +441,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         title = item.item.scrapedTitle ?: item.item.name,
                         kind = WatchKind.MOVIE.name,
                         addedAt = System.currentTimeMillis(),
+                        sizeBytes = item.item.sizeBytes,
                     ),
                 )
             }

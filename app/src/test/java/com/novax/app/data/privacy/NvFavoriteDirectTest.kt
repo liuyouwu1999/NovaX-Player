@@ -58,6 +58,10 @@ class NvFavoriteDirectTest {
         override suspend fun allForKey(sourceId: Long?): List<FavoriteEntity> =
             rows.filter { it.sourceId == sourceId }
         override suspend fun deleteByIds(ids: List<Long>) { rows.removeAll { it.id in ids } }
+        override suspend fun updateSizeBytes(sourceId: Long?, path: String, sizeBytes: Long?) {
+            val i = rows.indexOfFirst { it.sourceId == sourceId && it.path == path }
+            if (i >= 0) rows[i] = rows[i].copy(sizeBytes = sizeBytes)
+        }
     }
 
     private fun base(
@@ -107,6 +111,24 @@ class NvFavoriteDirectTest {
     @Test
     fun `encrypt失败fail-closed——cipherRow返回null绝不降级明文`() {
         assertNull(NvFavoriteCipherRows.cipherRow(fakeCipher(encryptFail = true), base()))
+    }
+
+    // ── sizeBytes 快照（收藏页与NAS文件管理 T6）：明文/密文行均照记 ──
+
+    @Test
+    fun `sizeBytes快照——明文与密文行均照记_密文行不改写数值`() = runBlocking {
+        val dao = FakeDao(); val c = fakeCipher()
+        val withSize = base().copy(sizeBytes = 123_456_789L)
+        assertTrue(NvFavoriteDirect.toggleIn(dao, c, ciphered = false, base = withSize))
+        assertEquals(123_456_789L, dao.rows.single().sizeBytes)
+        NvFavoriteDirect.removeIn(dao, c, 7L, "/nas/私人/电影.mkv")
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(NvFavoriteDirect.toggleIn(dao, c, ciphered = true, base = withSize))
+        val row = dao.rows.single()
+        assertEquals("密文行（path=HMAC）sizeBytes 照记（明文数值不含隐私）", 123_456_789L, row.sizeBytes)
+        assertEquals(c.hmac("/nas/私人/电影.mkv"), row.path)
+        // cipherRow 构造层面同样照记（copy 语义）
+        assertEquals(123_456_789L, NvFavoriteCipherRows.cipherRow(c, withSize)!!.sizeBytes)
     }
 
     // ── cipherRequired：锁命中才加密，无痕不拦收藏 ──

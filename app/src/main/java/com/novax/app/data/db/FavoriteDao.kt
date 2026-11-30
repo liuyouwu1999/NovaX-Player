@@ -47,6 +47,15 @@ interface FavoriteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(e: FavoriteEntity)
 
+    /**
+     * sizeBytes 回填（收藏页与NAS文件管理 T6，收藏页 stat 兜底/文件页列目录懒自愈消费）：
+     * 按 (sourceId, path) 存储键改写——密文行的存储键是 hash（path=HMAC hex），调用方传
+     * 行内现存 path 值即可命中（本查询不做双口径展开，键口径与既有 findByKey 一致）。
+     * 未命中零行更新、不抛错（老收藏已被删除等场景静默放过）。
+     */
+    @Query("UPDATE favorites SET sizeBytes = :sizeBytes WHERE sourceId IS :sourceId AND path = :path")
+    suspend fun updateSizeBytes(sourceId: Long?, path: String, sizeBytes: Long?)
+
     @Query("DELETE FROM favorites WHERE sourceId IS :sourceId AND path = :path")
     suspend fun deleteByKey(sourceId: Long?, path: String)
 

@@ -511,15 +511,22 @@ class FilesViewModel(
         return entry.copy(watched = watched, resumeProgress = progress)
     }
 
-    /** 文件长按「加入/取消收藏」：双键查重（明文+hash）→ 查有删/查无插，Flow 即时刷新。
-     *  隐私口径（Task 9 修复轮）：经 NvFavoriteDirect——锁命中内容密文行落盘，无痕不拦收藏 */
+    /** 文件/文件夹长按「加入/取消收藏」：双键查重（明文+hash）→ 查有删/查无插，Flow 即时刷新。
+     *  隐私口径（Task 9 修复轮）：经 NvFavoriteDirect——锁命中内容密文行落盘，无痕不拦收藏。
+     *  收藏页与NAS文件管理 T6：文件夹收藏 kind=FOLDER（WatchKind 字符串列的扩展值，
+     *  WatchKind.valueOf 全仓零消费点已核实，落库/出卡按字符串比对）；非目录顺手记 sizeBytes
+     *  快照（列表行自带，免费）供收藏封面旁路缓存键用；键口径零改动 */
     fun toggleFavorite(sourceId: Long, entry: NvFileEntry) {
         viewModelScope.launch {
             runCatching {
                 val (keySourceId, keyPath) = mediaKeyOf(sourceId, entry)
-                val kind = when (NvFileRouter.kindOf(entry.name)) {
-                    NvFileRouter.Kind.AUDIO -> WatchKind.AUDIO.name
-                    else -> WatchKind.MOVIE.name
+                val kind = if (entry.isDir) {
+                    FavoriteEntity.KIND_FOLDER
+                } else {
+                    when (NvFileRouter.kindOf(entry.name)) {
+                        NvFileRouter.Kind.AUDIO -> WatchKind.AUDIO.name
+                        else -> WatchKind.MOVIE.name
+                    }
                 }
                 NvFavoriteDirect.toggle(
                     db,
@@ -530,6 +537,7 @@ class FilesViewModel(
                         title = entry.name,
                         kind = kind,
                         addedAt = System.currentTimeMillis(),
+                        sizeBytes = if (entry.isDir) null else entry.size,
                     ),
                 )
             }
@@ -1946,14 +1954,15 @@ class FilesViewModel(
         }
     }
 
-    /** 批量加入收藏：仅文件（跳过文件夹），已在收藏中的跳过（含 hash 键密文行），成功 Toast 数量 */
+    /** 批量加入收藏：文件与文件夹同口径落库（文件夹 kind=FOLDER，长按收藏同口径——
+     *  收藏页与NAS文件管理 T6/设计 §5.4），已在收藏中的跳过（含 hash 键密文行），成功 Toast 数量 */
     fun batchAddFavorites(sourceId: Long, entries: List<NvFileEntry>) {
         viewModelScope.launch {
             var added = 0
             val failed = runCatching {
                 // 隐私口径（Task 9 修复轮）：经 NvFavoriteDirect 逐条 addIfAbsent（各自事务，
                 // 双键查重防明文+密文两行并存）——不再外包单一大事务
-                entries.filter { !it.isDir }.forEach { e ->
+                entries.forEach { e ->
                     val (keySourceId, keyPath) = mediaKeyOf(sourceId, e)
                     val added1 = NvFavoriteDirect.addIfAbsent(
                         db,
@@ -1962,11 +1971,16 @@ class FilesViewModel(
                             sourceId = keySourceId,
                             path = keyPath,
                             title = e.name,
-                            kind = when (NvFileRouter.kindOf(e.name)) {
-                                NvFileRouter.Kind.AUDIO -> WatchKind.AUDIO.name
-                                else -> WatchKind.MOVIE.name
+                            kind = if (e.isDir) {
+                                FavoriteEntity.KIND_FOLDER
+                            } else {
+                                when (NvFileRouter.kindOf(e.name)) {
+                                    NvFileRouter.Kind.AUDIO -> WatchKind.AUDIO.name
+                                    else -> WatchKind.MOVIE.name
+                                }
                             },
                             addedAt = System.currentTimeMillis(),
+                            sizeBytes = if (e.isDir) null else e.size,
                         ),
                     )
                     if (added1) added++
