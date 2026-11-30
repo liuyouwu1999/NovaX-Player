@@ -298,6 +298,9 @@ dependencies {
     // 补真实实现——与 kxml2 对 XmlPullParser 的处理同型（仅测试期，零运行时影响）
     testImplementation("org.json:json:20240303")
     testImplementation("org.slf4j:slf4j-simple:1.7.36")
+    // T2（2026-11-30 文件写操作）WebDAV 写方法请求头/状态码断言（test-only，零运行时影响）：
+    // OkHttp 5.x 配套 mockwebserver3（与主工程 okhttp 5.1.0 同版本线）
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.1.0")
 
     // 2026-09-20 真机多点触控注入（RMVB 缩放验证专用，见 androidTest/PinchZoomInjectTest）：
     // UiAutomation 多指 MotionEvent 通道；测试 APK 独立安装，不动宿主数据

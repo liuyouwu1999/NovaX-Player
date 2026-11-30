@@ -204,6 +204,113 @@ class NvSourceRepository(
         return SubtitleMatcher.findSubtitles(videoPath, paths)
     }
 
+    // ---------- 写操作路由（2026-11-30 设计 §5.1：rename / delete / move / mkdir，均 Result<Unit>） ----------
+    // 异常包装红线：失败 Result 的原始异常保留在 cause 链——SMB 经 SMBApiException（NTSTATUS）、
+    // SFTP 经 SFTPException（StatusCode，本身 IOException 原样透传）、WebDAV 经
+    // WebDavStatusException（HTTP 码），LOCAL 预检拒同名经 NvNameCollisionException。
+    // 上层（T4 VM）沿 cause 链走查（NvWriteErrors.structuredOf）后调
+    // NvFileOpsPolicy.classifyWriteFailure 结构化分类，禁 message.contains。
+    // 同名一律拒绝：三协议各自服务器端保障（SMB replaceIfExists=false / WebDAV Overwrite: F /
+    // SFTP 裸 rename 空标志位）+ 预检（SMB 双查 / SFTP statExistence / LOCAL dst.exists()）；
+    // SMB 源级禁写门控（未选共享/虚拟前缀）在 SmbClient.gatedWrite（建连前拒绝）。
+
+    /** 重命名（同目录改名与跨目录移动共用底层；协议层实现见各 client 写方法 kdoc） */
+    suspend fun rename(source: SourceEntity, fromPath: String, toPath: String): Result<Unit> =
+        when (source.type) {
+            SourceType.SMB -> smb.rename(source, fromPath, toPath)
+            SourceType.WEBDAV -> webdav.rename(source, fromPath, toPath)
+            SourceType.LOCAL -> renameLocal(source, fromPath, toPath)
+            SourceType.SFTP -> sftp.rename(source, fromPath, toPath)
+            // Jellyfin 不做文件管理（设计 §2 非目标；UI 隐藏写项，此处防御性拒绝）
+            SourceType.JELLYFIN -> Result.failure(writeUnsupported(source))
+        }
+
+    /** 删除（目录递归：SMB rmdir deleteChildren / SFTP 客户端递归 symlink 不下钻 / WebDAV 服务器递归） */
+    suspend fun delete(source: SourceEntity, path: String, isDir: Boolean): Result<Unit> =
+        when (source.type) {
+            SourceType.SMB -> smb.delete(source, path, isDir)
+            SourceType.WEBDAV -> webdav.delete(source, path)
+            SourceType.LOCAL -> deleteLocal(source, path, isDir)
+            SourceType.SFTP -> sftp.delete(source, path, isDir)
+            SourceType.JELLYFIN -> Result.failure(writeUnsupported(source))
+        }
+
+    /**
+     * 移动（同源内，语义糖）：目标全路径推导（NvFileOpsPolicy.moveTargetPath）+ 防环
+     * （isMoveIntoSelf：目标在来源子树内或精确相等 → 拒绝，UI 选择器同判定=双重防线）
+     * 后走 [rename]（跨目录移动与改名共用底层）。
+     */
+    suspend fun move(source: SourceEntity, fromPath: String, toDirPath: String): Result<Unit> {
+        if (com.novax.app.data.fileops.NvFileOpsPolicy.isMoveIntoSelf(fromPath, toDirPath)) {
+            return Result.failure(IOException("move target is inside the moved subtree"))
+        }
+        val targetPath = com.novax.app.data.fileops.NvFileOpsPolicy
+            .moveTargetPath(toDirPath, NvPaths.fileNameOf(fromPath))
+        return rename(source, fromPath, targetPath)
+    }
+
+    /** 新建文件夹（作用于当前目录；SMB 未选共享源由 SmbClient.gatedWrite 拒绝） */
+    suspend fun mkdir(source: SourceEntity, dirPath: String): Result<Unit> =
+        when (source.type) {
+            SourceType.SMB -> smb.mkdir(source, dirPath)
+            SourceType.WEBDAV -> webdav.mkdir(source, dirPath)
+            SourceType.LOCAL -> mkdirLocal(source, dirPath)
+            SourceType.SFTP -> sftp.mkdir(source, dirPath)
+            SourceType.JELLYFIN -> Result.failure(writeUnsupported(source))
+        }
+
+    private fun writeUnsupported(source: SourceEntity): IOException =
+        IOException("write operations not supported for source type ${source.type}")
+
+    // ---------- 写操作：LOCAL 分支（java.io.File 真实语义，JVM 可全测） ----------
+
+    /**
+     * 本地重命名（跨目录即移动）：先 `dst.exists()` 拒同名再 renameTo——BUG-C-R6-01 同款
+     * 口径（renameTo 对已存在目标原子替换返回 true，静默覆盖丢文件）；同名拒绝抛
+     * [com.novax.app.data.fileops.NvNameCollisionException]（cause 链可识别）。
+     * 账本迁移（favorites/history 等）由 VM 层（T3/T4）负责，本层只管文件系统。
+     */
+    private suspend fun renameLocal(source: SourceEntity, fromPath: String, toPath: String): Result<Unit> =
+        withContext(io) {
+            runCatching {
+                val from = File(localPathOf(source, fromPath))
+                val to = File(localPathOf(source, toPath))
+                if (to.exists()) {
+                    throw com.novax.app.data.fileops.NvNameCollisionException("local rename target exists")
+                }
+                if (!from.renameTo(to)) throw IOException("local rename failed")
+                Unit
+            }.recoverCatching { e -> throw toIo(e, "rename ${source.nickname}") }
+        }
+
+    /**
+     * 本地删除：文件 `File.delete()`；目录 `deleteRecursively()`（仓内现有姿势：
+     * NvCrashLog/SettingsViewModel）。目录已不存在时 deleteRecursively 按幂等成功处理
+     * （目标态已达成）；文件删除失败（不存在/被占用）→ 失败 Result。
+     */
+    private suspend fun deleteLocal(source: SourceEntity, path: String, isDir: Boolean): Result<Unit> =
+        withContext(io) {
+            runCatching {
+                val file = File(localPathOf(source, path))
+                val deleted = if (isDir) file.deleteRecursively() else file.delete()
+                if (!deleted) throw IOException("local delete failed")
+                Unit
+            }.recoverCatching { e -> throw toIo(e, "delete ${source.nickname}") }
+        }
+
+    /** 本地新建文件夹：先拒同名（exists 检查）再 `File.mkdir()`（不递归建父级，同协议层口径） */
+    private suspend fun mkdirLocal(source: SourceEntity, dirPath: String): Result<Unit> =
+        withContext(io) {
+            runCatching {
+                val dir = File(localPathOf(source, dirPath))
+                if (dir.exists()) {
+                    throw com.novax.app.data.fileops.NvNameCollisionException("local mkdir target exists")
+                }
+                if (!dir.mkdir()) throw IOException("local mkdir failed")
+                Unit
+            }.recoverCatching { e -> throw toIo(e, "mkdir ${source.nickname}") }
+        }
+
     // ---------- M4（2026-10-07）：Jellyfin 进度上报 / 服务器续播 / 内嵌字幕发现 ----------
     // 非 JELLYFIN 源一律空操作（播放层无需预判源类型）；全部 runCatching 语义由 client 层保证。
 

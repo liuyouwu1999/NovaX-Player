@@ -179,6 +179,86 @@ class WebDavClient(
         -1L
     }
 
+    // ---------- 写操作（2026-11-30 设计 §5.1：同名一律拒绝——Overwrite: F 恒带，服务器端裁决） ----------
+    // 失败一律抛 [WebDavStatusException]（HTTP 码随异常携带，cause 链可走查）：
+    // 403→权限拒绝、412（MOVE 目标存在）与 405（MKCOL 撞已存在集合）→同名拒绝、其余→通用。
+    // 认证走既有 authOf（Basic 预置 + Digest 挑战应答）与 OkHttp keep-alive 池，不绕过。
+
+    /**
+     * 删除（文件/目录同一 DELETE 方法；集合删除由服务器递归——设计挂账：个别服务器
+     * 拒删非空集合 → 报错文案兜底，不做客户端递归 fallback）。目录判定用统一路径
+     * 尾斜杠约定（NvFileEntry 目录 path 带 "/"），保证集合 URL 形态与浏览（PROPFIND
+     * isDir=true）一致。
+     */
+    suspend fun delete(source: SourceEntity, path: String): Result<Unit> = withContext(io) {
+        runCatching {
+            val isDir = path.endsWith(NvPaths.SEPARATOR)
+            val builder = writeRequest(source, path, isDir, "DELETE")
+            client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw WebDavStatusException(resp.code, "WebDAV DELETE failed: HTTP ${resp.code}")
+                }
+            }
+            Unit
+        }.recoverCatching { e -> throw toIoWrite(e, "delete ${source.nickname}") }
+    }
+
+    /**
+     * 重命名/移动（同源内，同目录改名与跨目录移动共用底层）：MOVE + Destination 头
+     * （复用 [urlOf] 拼接，shareOrPath 尾斜杠归一由 WebDavPaths.encodedPath 承担），
+     * **恒带 Overwrite: F**——RFC 4918 默认 Overwrite=T 是静默覆盖，漏发即事故；
+     * 目标同名时服务器回 412 → 同名拒绝。刻意不做客户端目标存在预检：Overwrite: F
+     * 才是防覆盖的硬保障（预检只作快速反馈且有 TOCTOU 窗口，设计 §5.1）。
+     * 目标目录形态随来源（统一路径尾斜杠约定）。
+     */
+    suspend fun rename(source: SourceEntity, fromPath: String, toPath: String): Result<Unit> =
+        withContext(io) {
+            runCatching {
+                val isDir = fromPath.endsWith(NvPaths.SEPARATOR)
+                val builder = writeRequest(source, fromPath, isDir, "MOVE")
+                    .header("Destination", urlOf(source, toPath, isDir).toString())
+                    .header("Overwrite", "F")
+                client.newCall(builder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw WebDavStatusException(resp.code, "WebDAV MOVE failed: HTTP ${resp.code}")
+                    }
+                }
+                Unit
+            }.recoverCatching { e -> throw toIoWrite(e, "rename ${source.nickname}") }
+        }
+
+    /**
+     * 新建目录：MKCOL；撞已存在集合服务器回 405（非 412）→ 同名拒绝
+     * （分类映射见 NvFileOpsPolicy.classifyWriteFailure）。
+     */
+    suspend fun mkdir(source: SourceEntity, dirPath: String): Result<Unit> = withContext(io) {
+        runCatching {
+            val builder = writeRequest(source, dirPath, true, "MKCOL")
+            client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw WebDavStatusException(resp.code, "WebDAV MKCOL failed: HTTP ${resp.code}")
+                }
+            }
+            Unit
+        }.recoverCatching { e -> throw toIoWrite(e, "mkdir ${source.nickname}") }
+    }
+
+    /** 写请求公共组装：URL + 认证挂载（authOf：Basic 预置 + Digest 凭据 tag） */
+    private fun writeRequest(source: SourceEntity, path: String, isDir: Boolean, method: String): Request.Builder {
+        val builder = Request.Builder().url(urlOf(source, path, isDir)).method(method, null)
+        builder.authOf(source)
+        return builder
+    }
+
+    /**
+     * 写路径异常归一（对齐既有 toIo 口径，多一层协程取消透传——取消不得降级成
+     * IOException；WebDavStatusException extends IOException 原样透传，HTTP 码不丢）。
+     */
+    private fun toIoWrite(e: Throwable, what: String): IOException = when (e) {
+        is kotlinx.coroutines.CancellationException -> throw e
+        else -> toIo(e, what)
+    }
+
     private fun urlOf(source: SourceEntity, path: String, isDir: Boolean): okhttp3.HttpUrl {
         val hostField = source.host
         val scheme = WebDavPaths.schemeOf(hostField)

@@ -222,6 +222,87 @@ class SftpClient(
         -1L
     }
 
+    // ---------- 写操作（2026-11-30 设计 §5.1：同名一律拒绝——裸 rename 空标志位，禁 OVERWRITE） ----------
+    // 失败语义：SFTPException extends IOException 原样透传（getStatusCode 通道即异常本体）；
+    // 预检拒同名抛 NvNameCollisionException（IOException 子类）原样透传；连接死亡经 writeOp
+    // 驱逐重试一次；其余非 IO 异常经 mapToIo 包 IOException(cause=原异常)。全链 cause 可走查，
+    // 上层经 NvWriteErrors.structuredOf 提取后调 NvFileOpsPolicy.classifyWriteFailure 分类。
+
+    /**
+     * 重命名/移动（同源内）：**裸 rename（RenameFlags 空集）**——禁传 OVERWRITE
+     * （posix-rename 原子覆盖扩展，传了即静默覆盖同名目标，红线）。javap 实证 sshj 0.41.2
+     * 两参 rename 即空集委托，此处显式三参空集让红线在代码可见。OpenSSH 对已存在目标回
+     * FAILURE；本层不强制预检（简报口径：调用侧已有 statExistence 预检职责，异常透传）。
+     */
+    suspend fun rename(source: SourceEntity, fromPath: String, toPath: String): Result<Unit> =
+        writeOp(source) { sftp ->
+            sftp.rename(
+                SftpPaths.remotePath(source.shareOrPath, fromPath),
+                SftpPaths.remotePath(source.shareOrPath, toPath),
+                EnumSet.noneOf(net.schmizz.sshj.sftp.RenameFlags::class.java),
+            )
+        }
+
+    /**
+     * 删除：文件 rm；目录**客户端递归**（sshj rmdir 只删空目录）——单条目动作由
+     * [deletePlanOf] 纯函数裁决：**SYMLINK 一律 unlink 绝不下钻**（防环/防误删链外内容），
+     * DIRECTORY 下钻，其余 rm；最后 rmdir 本层。
+     * 类型取自 ls 条目 attrs（SSH_FXP_READDIR = lstat 语义不跟随，symlink 显 SYMLINK，
+     * 不会把「指向目录的软链」误判成目录）。
+     */
+    suspend fun delete(source: SourceEntity, path: String, isDir: Boolean): Result<Unit> =
+        writeOp(source) { sftp ->
+            val remote = SftpPaths.remotePath(source.shareOrPath, path)
+            if (isDir) deleteDirRecursive(sftp, remote) else sftp.rm(remote)
+        }
+
+    /**
+     * 新建目录：statExistence 预检拒同名（javap 实证 sshj 0.41.2：NO_SUCH_FILE 返 null、
+     * 其余 SFTPException 透传）——预检作快速反馈，服务器端同名为最终裁决。
+     */
+    suspend fun mkdir(source: SourceEntity, dirPath: String): Result<Unit> =
+        writeOp(source) { sftp ->
+            val remote = SftpPaths.remotePath(source.shareOrPath, dirPath)
+            if (sftp.statExistence(remote) != null) {
+                throw com.novax.app.data.fileops.NvNameCollisionException("SFTP mkdir target exists")
+            }
+            sftp.mkdir(remote)
+        }
+
+    private fun deleteDirRecursive(sftp: SFTPClient, dir: String) {
+        for (info in sftp.ls(dir)) {
+            if (info.name == "." || info.name == "..") continue
+            when (deletePlanOf(info.attributes.type)) {
+                SftpDeletePlan.RECURSE_DIR -> deleteDirRecursive(sftp, info.path)
+                SftpDeletePlan.UNLINK_SYMLINK, SftpDeletePlan.REMOVE -> sftp.rm(info.path)
+            }
+        }
+        sftp.rmdir(dir)
+    }
+
+    /**
+     * 写操作骨架：断线驱逐重试一次（对齐 list/openRead 的 isConnectionDeath 自愈口径；
+     * 业务失败不驱逐——重连同样结果）+ Result 包装（mapToIo 保 cause / 取消透传）。
+     */
+    private suspend fun writeOp(source: SourceEntity, block: (SFTPClient) -> Unit): Result<Unit> =
+        withContext(io) {
+            runCatching {
+                try {
+                    block(ensureConnected(source).sftp)
+                } catch (e: Exception) {
+                    if (e is CancellationException || !isConnectionDeath(e)) throw e
+                    evictEntry(source)
+                    // 隐私红线（对齐 openRead 同款）：异常 message 可能含远程路径，出口过脱敏
+                    Log.w(
+                        "NvSftp",
+                        NvPrivacyRedactor.redactText("write hit dead link, evicted+retry: ${e.message}", null),
+                    )
+                    block(ensureConnected(source).sftp)
+                }
+                Unit
+            }.recoverCatching { e -> throw mapToIo(e, "write ${source.nickname}") }
+        }
+
     /** 关闭全部缓存连接（App 退出 / 源删除时调用）；SFTPClient.close 只关子系统通道，随 disconnect 一并回收 */
     fun closeAll() {
         val entries = pool.values.toList()
@@ -390,4 +471,28 @@ internal object SftpEntries {
             lastModified = info.attributes.mtime * 1000L,
         )
     }
+}
+
+/** 递归删除时单条目的动作（[deletePlanOf] 的产出；SftpClient.delete 目录分支消费） */
+internal enum class SftpDeletePlan {
+    /** symlink：仅 unlink 本身，绝不下钻（防环/防误删链外内容——红线锚点） */
+    UNLINK_SYMLINK,
+
+    /** 真目录：下钻递归 */
+    RECURSE_DIR,
+
+    /** 其余（普通文件/设备/未知）：rm */
+    REMOVE,
+}
+
+/**
+ * ls 条目类型 → 删除动作（纯函数，JVM 单测锚定，2026-11-30 设计 §5.1）：
+ * **SYMLINK → UNLINK_SYMLINK（绝不出 RECURSE_DIR）**、DIRECTORY → RECURSE_DIR、
+ * 其余 → REMOVE。wire 级递归行为挂账 T8 冒烟（sftp smoke server），本函数钉死
+ * 「symlink 不下钻」这条安全语义本身。
+ */
+internal fun deletePlanOf(type: net.schmizz.sshj.sftp.FileMode.Type): SftpDeletePlan = when (type) {
+    net.schmizz.sshj.sftp.FileMode.Type.SYMLINK -> SftpDeletePlan.UNLINK_SYMLINK
+    net.schmizz.sshj.sftp.FileMode.Type.DIRECTORY -> SftpDeletePlan.RECURSE_DIR
+    else -> SftpDeletePlan.REMOVE
 }

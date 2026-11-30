@@ -154,6 +154,16 @@ class NvFileOpsPolicyTest {
     }
 
     @Test
+    fun `smb_裸虚拟根前缀拒绝_无共享名形态fail_closed`() {
+        // T1 复审移交 T2 的顺手加固：shareNameOf 对裸 "/@share"（无尾斜杠/共享名）返 null
+        // 会被误判成「普通共享内路径」放行——精确相等先行拒绝，fail-closed
+        assertFalse(NvFileOpsPolicy.isWritableSmbPath("media", "/@share"))
+        assertFalse(NvFileOpsPolicy.isWritableSmbPath("media", "/@share/"))
+        assertFalse(NvFileOpsPolicy.isWritableSmbPath("media", "//@share"))
+        assertFalse(NvFileOpsPolicy.isWritableSmbPath("media", "/@share//"))
+    }
+
+    @Test
     fun `smb同共享_普通路径恒真_虚拟根大小写命中`() {
         // 配置共享源的正常浏览形态：目标与来源同源即同共享（含根 "/"）
         assertTrue(NvFileOpsPolicy.sameSmbShare("media", "/movies"))

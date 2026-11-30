@@ -83,10 +83,15 @@ object NvFileOpsPolicy {
      * - shareOrPath 空/空白 = 未选共享（虚拟根共享枚举 + /@share 兜底直列形态）→ 整源禁写
      *   （判据与设计口径一致 = shareOrPath.isNotBlank()）；
      * - 路径本身带 /@share/ 虚拟前缀 → fail-closed：配置了共享的客户端拿虚拟路径写盘，
-     *   会在共享里字面创建 "@share" 目录，绝不放行。
+     *   会在共享里字面创建 "@share" 目录，绝不放行；
+     * - 裸虚拟根前缀（"/@share" 或 "/@share/"，无共享名段）→ fail-closed：shareNameOf 对
+     *   无名形态返 null 会被误判成「普通共享内路径」放行，此处精确相等先行拒绝
+     *   （T1 复审移交 T2 的顺手加固，用例名注明「裸虚拟根前缀拒绝」）。
      */
     fun isWritableSmbPath(shareOrPath: String?, path: String): Boolean {
         if (shareOrPath.isNullOrBlank()) return false
+        val n = NvPaths.normalize(path)
+        if (n == SmbShareRoot.PREFIX || n == "${SmbShareRoot.PREFIX}/") return false
         return SmbShareRoot.shareNameOf(path) == null
     }
 

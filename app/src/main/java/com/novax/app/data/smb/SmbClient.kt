@@ -316,6 +316,116 @@ class SmbClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
         -1L
     }
 
+    // ---------- 写操作（2026-11-30 设计 §5.1：同名一律拒绝——replaceIfExists=false 服务器端裁决） ----------
+    // 失败语义：SMBApiException（NTSTATUS getStatusCode 随异常携带）经 retryWithReconnect 的
+    // mapToIo 包进 IOException(cause=原异常) 或原样透传（SMBApiException 非 IOException，恒被包，
+    // cause 链 depth=1 可走查）；预检拒同名抛 NvNameCollisionException（IOException 子类，原样透传）。
+    // 上层经 NvWriteErrors.structuredOf 提取后调 NvFileOpsPolicy.classifyWriteFailure 分类。
+
+    /**
+     * 重命名/移动（同目录改名与跨目录移动共用底层）：AccessMask.DELETE 打开源条目后
+     * **DiskEntry.rename(newPath, replaceIfExists=false)**（javap 实证：rename 挂 DiskEntry，
+     * Directory extends DiskEntry 目录可调；跨目录移动 newPath 传共享内全路径）。
+     * replaceIfExists=false 服务器端拒绝同名碰撞（STATUS_OBJECT_NAME_COLLISION）。
+     * 目录/文件判别：folderExists 预检（folderExists 对文件路径返 false；fileExists 只认
+     * 文件，判别目录必须用它）后分道 openDirectory/openFile。
+     */
+    suspend fun rename(source: SourceEntity, fromPath: String, toPath: String): Result<Unit> =
+        gatedWrite(source, fromPath, toPath) {
+            withContext(io) {
+                runCatching {
+                    retryWithReconnect(source) { share ->
+                        val fromSmbPath = NvPaths.toSmb(fromPath)
+                        val toSmbPath = NvPaths.toSmb(toPath)
+                        val entry = if (share.folderExists(fromSmbPath)) {
+                            share.openDirectory(
+                                fromSmbPath,
+                                setOf(AccessMask.DELETE),
+                                EnumSet.noneOf(FileAttributes::class.java),
+                                SMB2ShareAccess.ALL,
+                                SMB2CreateDisposition.FILE_OPEN,
+                                EnumSet.noneOf(SMB2CreateOptions::class.java),
+                            )
+                        } else {
+                            share.openFile(
+                                fromSmbPath,
+                                setOf(AccessMask.DELETE),
+                                EnumSet.noneOf(FileAttributes::class.java),
+                                SMB2ShareAccess.ALL,
+                                SMB2CreateDisposition.FILE_OPEN,
+                                EnumSet.noneOf(SMB2CreateOptions::class.java),
+                            )
+                        }
+                        entry.use { it.rename(toSmbPath, false) }
+                    }
+                    Unit
+                }.recoverCatching { e -> throw toIoWrite(e, "rename ${source.nickname}") }
+            }
+        }
+
+    /**
+     * 删除：文件 rm；目录 rmdir(path, deleteChildren=true)（smbj 自带递归，含嵌套子目录）。
+     */
+    suspend fun delete(source: SourceEntity, path: String, isDir: Boolean): Result<Unit> =
+        gatedWrite(source, path) {
+            withContext(io) {
+                runCatching {
+                    retryWithReconnect(source) { share ->
+                        val smbPath = NvPaths.toSmb(path)
+                        if (isDir) share.rmdir(smbPath, true) else share.rm(smbPath)
+                    }
+                    Unit
+                }.recoverCatching { e -> throw toIoWrite(e, "delete ${source.nickname}") }
+            }
+        }
+
+    /**
+     * 新建目录：预检 **fileExists+folderExists 双查**拒同名（fileExists 只认文件，单查会
+     * 放过同名目录——设计 §5.1）；双查谓词提取为 [smbMkdirNameTaken] 纯函数（JVM 单测锚定）。
+     */
+    suspend fun mkdir(source: SourceEntity, dirPath: String): Result<Unit> =
+        gatedWrite(source, dirPath) {
+            withContext(io) {
+                runCatching {
+                    retryWithReconnect(source) { share ->
+                        val smbPath = NvPaths.toSmb(dirPath)
+                        if (smbMkdirNameTaken(share.fileExists(smbPath), share.folderExists(smbPath))) {
+                            throw com.novax.app.data.fileops.NvNameCollisionException(
+                                "SMB mkdir target exists (file or folder)",
+                            )
+                        }
+                        share.mkdir(smbPath)
+                    }
+                    Unit
+                }.recoverCatching { e -> throw toIoWrite(e, "mkdir ${source.nickname}") }
+            }
+        }
+
+    /**
+     * 写操作源级门控（设计 §5.1 判据复用 NvFileOpsPolicy.isWritableSmbPath）：未选共享
+     * 整源禁写 + /@share 虚拟前缀（含裸前缀）fail-closed，在建连之前拒绝——防线：即使
+     * 上层漏网，客户端也绝不向共享内写字面 "@share" 目录。通过则执行 [block]。
+     */
+    private suspend fun gatedWrite(
+        source: SourceEntity,
+        vararg paths: String,
+        block: suspend () -> Result<Unit>,
+    ): Result<Unit> =
+        if (paths.all { com.novax.app.data.fileops.NvFileOpsPolicy.isWritableSmbPath(source.shareOrPath, it) }) {
+            block()
+        } else {
+            Result.failure(IOException("SMB write rejected: share not configured or virtual-root path"))
+        }
+
+    /**
+     * 写路径异常归一（对齐既有 mapToIo 口径，多一层协程取消透传——取消不得降级成
+     * IOException；NvNameCollisionException extends IOException 原样透传，同名标记不丢）。
+     */
+    private fun toIoWrite(e: Throwable, what: String): IOException = when (e) {
+        is kotlinx.coroutines.CancellationException -> throw e
+        else -> mapToIo(e, what)
+    }
+
     /**
      * 「句柄/连接已失效」类错误识别（2026-09-15 播放卡死修复）：
      * smbj 在 DiskShare/Session/Connection/Tree 被关闭或失效后抛的异常文案各不相同，
@@ -596,3 +706,11 @@ private object SmbClientDefaults {
         .withEncryptData(false)
         .build()
 }
+
+/**
+ * SMB mkdir 同名预检谓词（纯函数，JVM 单测锚定，2026-11-30 设计 §5.1）：
+ * fileExists **只认文件**——只查它会放过同名目录；必须与 folderExists 双查，
+ * 任一命中即「同名已存在」拒绝新建。
+ */
+internal fun smbMkdirNameTaken(fileExists: Boolean, folderExists: Boolean): Boolean =
+    fileExists || folderExists
