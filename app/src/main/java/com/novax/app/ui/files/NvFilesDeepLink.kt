@@ -49,3 +49,11 @@ fun folderTargetOf(sourceId: Long?, path: String, sources: List<SourceEntity>): 
 /** 源内路径 → 面包屑段（去掉文件名；与 FilesViewModel.listDir 口径一致） */
 fun breadcrumbOf(path: String): List<String> =
     path.trim('/').split('/').filter { it.isNotEmpty() }.dropLast(1)
+
+/**
+ * 目录路径 → 面包屑全段（2026-11-30 文件夹收藏跳转，设计 §5.4）：目录 path 本身即目标目录，
+ * 不丢末段——breadcrumbOf 的 dropLast 是给文件找父目录的，文件夹收藏用它会落在父目录。
+ * 根目录返回空段。与 [breadcrumbOf] 同一解析口径（trim + 段过滤）。
+ */
+fun folderBreadcrumbOf(path: String): List<String> =
+    path.trim('/').split('/').filter { it.isNotEmpty() }

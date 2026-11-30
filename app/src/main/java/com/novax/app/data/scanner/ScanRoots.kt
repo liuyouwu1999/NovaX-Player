@@ -131,6 +131,50 @@ object ScanRoots {
         }
     }
 
+    /**
+     * 目录改名/移动的 scanRoots / excludedDirs JSON 前缀改写（2026-11-30 设计 §5.2-4-1/2，
+     * 纯函数，两列共用同一编解码与去重管线）：
+     * - 命中判定 = 项与 fromPath 精确相等（normalize 后）或项在 fromPath 段边界之下
+     *   （前缀命中，含「被改目录是该项祖先」形态——子项跟随迁移）；
+     * - isDelete=true 命中项移除，否则改写为 toPath 前缀（NvPaths.normalize 口径，
+     *   excludedDirs 既有的「去尾分隔符」存储形态经 normalize 天然保持）；
+     * - 改写后沿用既有 [dedup]（嵌套项被外层覆盖规则对两列同义：外层已语义覆盖内层）；
+     * - [DISABLED] 字面哨兵原样透传（「仅作文件源」不受目录改名扰动）；
+     * - null / 空白 / 解析损坏 / 无命中 → 原样返回（最小扰动，不重编码未变更列）；
+     * - 命中项全部删除后集合为空 → 返回 null（列写 null=回退默认行为。scanRoots 空集≠禁用：
+     *   误落 DISABLED 会把已扫描源静默改成「仅作文件源」，故绝不以 DISABLED 兜底空集）。
+     */
+    fun rewritePathsInJson(json: String?, fromPath: String, toPath: String, isDelete: Boolean): String? {
+        if (json == null || isDisabled(json)) return json
+        val items = parse(json)
+        if (items.isEmpty()) return json
+        val fromNorm = NvPaths.normalize(fromPath)
+        val fromDir = NvPaths.asDirectory(fromPath)
+        var changed = false
+        val rewritten = mutableListOf<String>()
+        for (item in items) {
+            val n = NvPaths.normalize(item)
+            val hit = n == fromNorm || n.startsWith(fromDir)
+            if (!hit) {
+                rewritten += item
+                continue
+            }
+            changed = true
+            if (!isDelete) {
+                rewritten += if (n == fromNorm) {
+                    NvPaths.normalize(toPath)
+                } else {
+                    // 子项命中：fromDir 带尾分隔符（asDirectory 口径），去前缀后补一个显式
+                    // 分隔符拼接，防止 fromNorm="/" 时 removePrefix 吃掉分隔符致段粘连
+                    // （normalize 兜底折叠双分隔符，toPath 带根/尾斜杠两形态均干净）
+                    NvPaths.normalize(toPath + NvPaths.SEPARATOR + n.removePrefix(fromDir))
+                }
+            }
+        }
+        if (!changed) return json
+        return encode(dedup(rewritten))
+    }
+
     /** JSON 字符串转义：`\` `"` 与 <0x20 控制字符（\uXXXX） */
     private fun escape(s: String): String {
         val sb = StringBuilder(s.length + 8)

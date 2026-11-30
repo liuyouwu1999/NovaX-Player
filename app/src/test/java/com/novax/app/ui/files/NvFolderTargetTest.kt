@@ -52,4 +52,21 @@ class NvFolderTargetTest {
         assertEquals(listOf("a", "b"), breadcrumbOf("a//b/c.mkv"))
         assertEquals(emptyList<String>(), breadcrumbOf("/a.mkv"))
     }
+
+    @Test fun `folder面包屑全段_目录本身即目标不丢末段`() {
+        // 2026-11-30 文件夹收藏跳转（设计 §5.4）：breadcrumbOf 的 dropLast 是给文件找父目录的，
+        // folder variant 不丢末段——否则文件夹收藏跳转会落在父目录
+        assertEquals(listOf("电影", "合集"), folderBreadcrumbOf("/电影/合集"))
+        assertEquals(listOf("电影", "合集"), folderBreadcrumbOf("/电影/合集/"))
+        assertEquals(listOf("a"), folderBreadcrumbOf("/a"))
+        assertEquals(emptyList<String>(), folderBreadcrumbOf("/"))
+        assertEquals(listOf("a", "b"), folderBreadcrumbOf("a//b/"))
+    }
+
+    @Test fun `file面包屑回归护栏_仍维持dropLast`() {
+        // file variant 回归护栏：folder variant 落地不得改变文件找父目录的既有口径
+        assertEquals(listOf("电影", "合集"), breadcrumbOf("/电影/合集/a.mkv"))
+        assertEquals(emptyList<String>(), breadcrumbOf("/a.mkv"))
+        assertEquals(emptyList<String>(), breadcrumbOf("/"))
+    }
 }
