@@ -58,6 +58,7 @@ class NvFavoriteDirectTest {
         override suspend fun allForKey(sourceId: Long?): List<FavoriteEntity> =
             rows.filter { it.sourceId == sourceId }
         override suspend fun deleteByIds(ids: List<Long>) { rows.removeAll { it.id in ids } }
+        override suspend fun deleteById(id: Long) { rows.removeAll { it.id == id } }
         override suspend fun updateSizeBytes(sourceId: Long?, path: String, sizeBytes: Long?) {
             val i = rows.indexOfFirst { it.sourceId == sourceId && it.path == path }
             if (i >= 0) rows[i] = rows[i].copy(sizeBytes = sizeBytes)

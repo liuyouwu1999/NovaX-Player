@@ -24,8 +24,11 @@ internal fun browserBackTarget(breadcrumb: List<String>): List<String>? =
 /**
  * DataStore 键名（novax_ui_prefs 文件，与返回键直接退出等 UI 偏好同文件）：
  * 每个源一条记录，按 sourceId 区分（删源后残留键无消费者，无害）。
+ * 收藏页与NAS文件管理 T3：键名构造唯一收口 NvLedgerOps.filesLastDirKey（目录改名/删除的
+ * 路径持有点迁移在 data 层需同名键；保持 ui→data 单向依赖），本函数保留原签名委托，
+ * 既有调用点与测试零改动。
  */
-internal fun lastDirPrefsKey(sourceId: Long): String = "files_last_dir_$sourceId"
+internal fun lastDirPrefsKey(sourceId: Long): String = com.novax.app.data.fileops.NvLedgerOps.filesLastDirKey(sourceId)
 
 /**
  * 持久化目录路径 → 恢复用面包屑（与 [FilesViewModel] 的 joinToPath / FileBrowser 条目点击

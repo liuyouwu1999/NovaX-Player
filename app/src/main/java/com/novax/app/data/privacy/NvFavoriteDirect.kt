@@ -72,6 +72,26 @@ object NvFavoriteDirect {
         Log.w(TAG, "NvPrivacy favorite remove fail: ${t.javaClass.simpleName}")
     }
 
+    /**
+     * sizeBytes 懒自气回填（收藏页与NAS文件管理 T6 复审移交项，文件页列目录懒自愈消费）：
+     * 锁定内容收藏行的存储键是 HMAC(path)——HMAC 计算收口在本层（VM 不持密钥口径，直调
+     * updateSizeBytes 命中不了密文行），本封装按明文键 + hash 键各回填一次（未命中零行更新
+     * 静默放过，DAO 口径与 [com.novax.app.data.db.FavoriteDao.updateSizeBytes] 一致）。
+     * [sizeBytes] 为 null 不写（防把已知大小清掉；调用方只对「行缺 size 且列表自带 size」回填）。
+     */
+    suspend fun backfillSize(db: MediaDb, sourceId: Long?, path: String, sizeBytes: Long?) {
+        if (sizeBytes == null) return
+        try {
+            db.withTransaction {
+                val dao = db.favoriteDao()
+                dao.updateSizeBytes(sourceId, path, sizeBytes)                 // 明文行
+                dao.updateSizeBytes(sourceId, CIPHER.hmac(path), sizeBytes)    // 密文行（hash 键）
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "NvPrivacy favorite backfillSize fail: ${t.javaClass.simpleName}")
+        }
+    }
+
     // ── internal 核心（dao/cipher 注入，JVM 直测；MediaDb 不进单测） ──
 
     internal suspend fun toggleIn(

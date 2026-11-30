@@ -59,6 +59,10 @@ interface FavoriteDao {
     @Query("DELETE FROM favorites WHERE sourceId IS :sourceId AND path = :path")
     suspend fun deleteByKey(sourceId: Long?, path: String)
 
+    /** 按主键单行删（收藏页与NAS文件管理 T3：账本迁移 UNIQUE 碰撞「删目标行再改写」用） */
+    @Query("DELETE FROM favorites WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Query("DELETE FROM favorites")
     suspend fun clearAll()
 

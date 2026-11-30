@@ -46,6 +46,7 @@ import com.novax.app.data.db.SourceType
 import com.novax.app.data.db.ThumbState
 import com.novax.app.data.db.WatchHistoryEntity
 import com.novax.app.data.db.WatchKind
+import com.novax.app.data.fileops.NvLedgerOps
 import com.novax.app.data.jellyfin.JellyfinApi
 import com.novax.app.data.scrape.NvScraper
 import com.novax.app.data.scanner.NvScannerHolder
@@ -63,6 +64,7 @@ import com.novax.app.ui.viewers.NvFileRouter
 import com.novax.app.player.KEY_LAN_DISCOVERY
 import com.novax.app.player.NvHistoryDirect
 import com.novax.app.player.playerPrefsFlow
+import com.novax.app.player.playerPrefsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -602,12 +604,14 @@ class FilesViewModel(
                     if (dst.exists()) return@runCatching false
                     val moved = abs.renameTo(dst)
                     if (moved) {
-                        // 隐私级联（Task 13）：目录改名的规则迁移（含嵌套子目录规则）与级联清理同事务
+                        // 隐私级联（Task 13）：目录改名的规则迁移（含嵌套子目录规则）与级联清理同事务；
+                        // T3 改造：级联清理参数改源内相对路径 + isDir（账本层自行推导绝对路径键），
+                        // rename 升级为迁移由 T4 切换 migrateKeysForRename
                         db.withTransaction {
                             if (entry.isDir) {
                                 migratePrivacyRulesForRename(sourceId, entry.path, renamedRelPathOf(entry, newName), newName)
                             }
-                            cascadePurgeLocalKeys(sourceId, abs.absolutePath)
+                            cascadePurgeLocalKeys(src.entity, entry.path, entry.isDir)
                         }
                     }
                     moved
@@ -636,7 +640,7 @@ class FilesViewModel(
                     if (deleted) {
                         NvSecureWipe.wiping(db) {
                             if (entry.isDir) deletePrivacyRulesUnderDir(sourceId, entry.path)
-                            cascadePurgeLocalKeys(sourceId, abs.absolutePath)
+                            cascadePurgeLocalKeys(src.entity, entry.path, entry.isDir)
                         }
                     }
                     deleted
@@ -652,21 +656,20 @@ class FilesViewModel(
     }
 
     /**
-     * 级联清理（BUG-C-R6-05）：本地文件删除/重命名后按 mediaKey 清理收藏、观看历史与
-     * 媒体库行（含缩略图文件），否则留下死收藏卡/幽灵进度（与 T2-7 验收直接对应）。
-     * LOCAL 源键 = (null, 绝对路径)，与 favoriteKeyOf/history 落库键同构。
+     * LOCAL 级联清理（BUG-C-R6-05）→ 收藏页与NAS文件管理 T3 改造为转调统一清理层
+     * [NvLedgerOps.purgeInsideWipe]（wipe 内核 DAO-only + 三套键逐表映射修正：旧实现把 abs
+     * 直喂 media_items 的 (sourceId, path) 查询，root≠"/" 源隐性漏匹配——本层按源根做
+     * abs→rel 转换）+ [NvLedgerOps.purgePathKeysForDelete]（软解路由键删除；files_last_dir
+     * 按 T1/T3 契约 delete 不动自愈回落）。本函数只在既有调用方的外层管道内执行
+     * （delete 流自带 NvSecureWipe.wiping、rename 流自带 withTransaction），故取 wipe 内核
+     * 而非自包管道的 purgeKeysForDelete（避免嵌套 wiping 在事务内反复 PRAGMA 跳线程）。
+     * [relPath] = 源内相对路径（NvFileEntry.path 口径）；rename 场景的调用点仍走本清理
+     * （既有「清除」语义零变化），T4 升级为迁移时切换 NvLedgerOps.migrateKeysForRename。
      */
-    private suspend fun cascadePurgeLocalKeys(sourceId: Long, absPath: String) {
+    private suspend fun cascadePurgeLocalKeys(source: SourceEntity, relPath: String, isDir: Boolean) {
         runCatching {
-            // hash+plain 双口径删（Task 9 修复轮）：明文行在原 path 键、锁定内容的收藏行在 hash 键上
-            NvFavoriteDirect.remove(db, privacy, null, absPath)
-            // hash+plain 双口径删（Task 9）：该路径若为锁定内容，其历史行在 hash 键上
-            NvHistoryDirect.markUnwatched(db, privacy, null, absPath)
-            val miDao = NvGraph.mediaItemDao(appContext)
-            miDao.findByKey(sourceId, absPath)?.let { mi ->
-                mi.thumbnailPath?.let { t -> runCatching { File(t).delete() } }
-                miDao.deleteById(mi.id)
-            }
+            NvLedgerOps.purgeInsideWipe(db, privacyCipher, source, relPath, isDir)
+            NvLedgerOps.purgePathKeysForDelete(source, relPath, isDir, appContext.playerPrefsStore)
         }
     }
 
@@ -1588,18 +1591,13 @@ class FilesViewModel(
         }
     }
 
-    /** 删除目录的级联规则清理：精确 + 嵌套（内存解密段边界匹配）；解不开（BROKEN）不动 fail-closed */
+    /**
+     * 删除目录的级联规则清理：精确 + 嵌套（内存解密段边界匹配）；解不开（BROKEN）不动 fail-closed。
+     * T3 收口：实现移至 NvLedgerOps.deletePrivacyRulesUnderDir（与账本迁移/清理同层复用），
+     * 本壳保留原签名委托，既有调用点零改动。
+     */
     private suspend fun deletePrivacyRulesUnderDir(sourceId: Long, dirPath: String) {
-        val doomedDir = NvPaths.normalize(dirPath)
-        val dao = db.privacyRuleDao()
-        dao.all().forEach { rule ->
-            if (rule.sourceId != sourceId) return@forEach
-            val dir = privacyCipher.decrypt(rule.dirCipher)?.let { NvPaths.normalize(it) } ?: return@forEach
-            if (dir == doomedDir || dir.startsWith("$doomedDir/")) {
-                dao.deleteById(rule.id)
-                Log.w(TAG, "NvPrivacy rule cascaded (dir deleted): rule=${rule.id} source=$sourceId")
-            }
-        }
+        NvLedgerOps.deletePrivacyRulesUnderDir(privacyCipher, db.privacyRuleDao(), sourceId, dirPath)
     }
 
     /** 本地目录改名后的新源内相对路径：同级 + 新名（NvPaths 归一口径） */
@@ -1610,6 +1608,8 @@ class FilesViewModel(
      * 应用内目录改名（LOCAL）的隐私规则迁移（spec §6「应用内改名→DB 事务迁移」）：
      * 精确命中规则与嵌套子目录规则整体改写新路径前缀，精确命中同步展示名。
      * 加密失败 fail-closed 不动规则（外部改名指纹对账兜底）；解不开（BROKEN）不动。
+     * T3 收口：实现移至 NvLedgerOps.migratePrivacyRulesForRename（逻辑逐行保持），本壳
+     * 保留原签名委托，既有调用点零改动。
      */
     private suspend fun migratePrivacyRulesForRename(
         sourceId: Long,
@@ -1617,25 +1617,7 @@ class FilesViewModel(
         newDirPath: String,
         newDisplayName: String,
     ) {
-        val daoDb = db.privacyRuleDao()
-        val oldDir = NvPaths.normalize(oldDirPath)
-        val newDir = NvPaths.normalize(newDirPath)
-        daoDb.all().forEach { rule ->
-            if (rule.sourceId != sourceId) return@forEach
-            val dir = privacyCipher.decrypt(rule.dirCipher)?.let { NvPaths.normalize(it) } ?: return@forEach
-            val isSelf = dir == oldDir
-            val isUnder = dir.startsWith("$oldDir/")
-            if (!isSelf && !isUnder) return@forEach
-            val replaced = if (isSelf) newDir else newDir + dir.substring(oldDir.length)
-            val dirCipher = privacyCipher.encrypt(replaced) ?: return@forEach   // fail-closed：留待扫描对账
-            daoDb.upsert(rule.copy(
-                keyHash = keyHashOf(replaced),
-                dirCipher = dirCipher,
-                displayCipher = if (isSelf) (privacyCipher.encrypt(newDisplayName) ?: rule.displayCipher) else rule.displayCipher,
-                state = NvPrivacyIndex.STATE_ACTIVE,
-            ))
-            Log.w(TAG, "NvPrivacy rule migrated by rename: rule=${rule.id} source=$sourceId")
-        }
+        NvLedgerOps.migratePrivacyRulesForRename(privacyCipher, db.privacyRuleDao(), sourceId, oldDirPath, newDirPath, newDisplayName)
     }
 
     private suspend fun toastPrivacy(resId: Int) {
@@ -2017,7 +1999,7 @@ class FilesViewModel(
                         if (ok) {
                             NvSecureWipe.wiping(db) {
                                 if (e.isDir) deletePrivacyRulesUnderDir(sourceId, e.path)
-                                cascadePurgeLocalKeys(sourceId, abs.absolutePath)
+                                cascadePurgeLocalKeys(src.entity, e.path, e.isDir)
                             }
                         } else failed++
                     }
