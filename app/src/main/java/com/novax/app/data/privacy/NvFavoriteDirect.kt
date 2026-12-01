@@ -92,6 +92,44 @@ object NvFavoriteDirect {
         }
     }
 
+    /**
+     * sizeBytes 懒回填·只填缺值行（收藏页与NAS文件管理 T4 懒治理）：同 [backfillSize] 但
+     * DAO 走 `sizeBytes IS NULL` 守卫——调用方按列表行盲调（VM 不知道哪行缺值），已有
+     * 快照的行不被覆盖；明文 + hash 双口径，单事务批量完成。
+     */
+    suspend fun backfillSizeIfAbsent(db: MediaDb, sourceId: Long?, path: String, sizeBytes: Long) {
+        // 口径与 toggleFavorite 落库一致：列表行自带 size 原样快照（0 字节文件是合法已知值）
+        try {
+            db.withTransaction {
+                val dao = db.favoriteDao()
+                dao.updateSizeBytesIfNull(sourceId, path, sizeBytes)                 // 明文行
+                dao.updateSizeBytesIfNull(sourceId, CIPHER.hmac(path), sizeBytes)    // 密文行（hash 键）
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "NvPrivacy favorite backfillSizeIfAbsent fail: ${t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * 存量误标目录收藏懒治理（收藏页与NAS文件管理 T4，设计 §5.4）：把 [dirPaths] 命中的
+     * 收藏行 kind 统一改写为 FOLDER（旧版长按目录收藏落库 kind=MOVIE 的存量行，浏览到即
+     * 自愈）。HMAC 收口在本层——明文键 + hash 键各改写一遍，锁定内容的密文目录收藏行
+     * （存储键=HMAC）同样被治理，VM 不持密钥口径。未命中零行更新静默放过；kind 已是
+     * FOLDER 的行为等值写（幂等无害）。单事务批量完成（一次列目录一批）。
+     */
+    suspend fun rekindFoldersBatch(db: MediaDb, sourceId: Long?, dirPaths: List<String>) {
+        if (dirPaths.isEmpty()) return
+        try {
+            db.withTransaction {
+                val dao = db.favoriteDao()
+                dao.updateKindForPaths(sourceId, dirPaths, FavoriteEntity.KIND_FOLDER)                  // 明文行
+                dao.updateKindForPaths(sourceId, dirPaths.map { CIPHER.hmac(it) }, FavoriteEntity.KIND_FOLDER)   // 密文行（hash 键）
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "NvPrivacy favorite rekindFolders fail: ${t.javaClass.simpleName}")
+        }
+    }
+
     // ── internal 核心（dao/cipher 注入，JVM 直测；MediaDb 不进单测） ──
 
     internal suspend fun toggleIn(

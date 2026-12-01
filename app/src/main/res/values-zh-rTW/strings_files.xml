@@ -299,4 +299,23 @@
 
     <!-- 2026-11-01 機構整改 §2.2-4：源卡密碼明文形態可見性角標 -->
     <string name="files_src_pwd_plain_badge">密碼未加密</string>
+
+    <!-- 2026-11-30 收藏頁與NAS檔案管理 T4：檔案寫操作（重新命名/刪除/移動/新增資料夾）錯誤分類與播放中禁寫 -->
+    <string name="files_write_err_permission">權限被拒絕：伺服器拒絕了該操作</string>
+    <string name="files_write_err_name_exists">同名項目已存在</string>
+    <string name="files_write_err_generic">操作失敗，請重試</string>
+    <string name="files_write_err_playing">該項目正在播放，請先停止播放再改名或刪除</string>
+
+    <!-- 批次刪除/移動彙總（逐項執行、單項失敗不中止） -->
+    <plurals name="files_batch_deleted">
+        <item quantity="other">已刪除 %1$d 項</item>
+    </plurals>
+    <string name="files_batch_delete_summary">已刪除 %1$d 項 · %2$d 項失敗</string>
+    <plurals name="files_batch_moved">
+        <item quantity="other">已移動 %1$d 項</item>
+    </plurals>
+    <string name="files_batch_move_summary">已移動 %1$d 項 · %2$d 項失敗</string>
+    <plurals name="files_move_failed_count">
+        <item quantity="other">%1$d 項移動失敗</item>
+    </plurals>
 </resources>

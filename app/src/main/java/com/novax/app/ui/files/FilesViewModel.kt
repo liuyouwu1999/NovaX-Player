@@ -46,7 +46,10 @@ import com.novax.app.data.db.SourceType
 import com.novax.app.data.db.ThumbState
 import com.novax.app.data.db.WatchHistoryEntity
 import com.novax.app.data.db.WatchKind
+import com.novax.app.data.fileops.NvFileOpsPolicy
 import com.novax.app.data.fileops.NvLedgerOps
+import com.novax.app.data.fileops.NvPlayingKeySource
+import com.novax.app.data.fileops.NvWriteErrors
 import com.novax.app.data.jellyfin.JellyfinApi
 import com.novax.app.data.scrape.NvScraper
 import com.novax.app.data.scanner.NvScannerHolder
@@ -58,6 +61,7 @@ import com.novax.app.data.webdav.WebDavPaths
 import com.novax.app.R
 import com.novax.app.novaxUiPrefs
 import com.novax.app.ui.components.UiMessage
+import com.novax.app.ui.components.resolve
 import com.novax.app.ui.home.NvPlaybackLauncher
 import com.novax.app.ui.settings.KEY_LIB_AUTO_SCAN
 import com.novax.app.ui.viewers.NvFileRouter
@@ -229,6 +233,8 @@ data class NvBrowserUiState(
     val selectionMode: Boolean = false,
     val selectedPaths: Set<String> = emptySet(),
     val preSelectionQuery: NvListQuery? = null,   // 进入多选前的过滤/搜索态快照（退出恢复）
+    // ---- 收藏页与NAS文件管理 T4：文件写操作单飞忙态（任一写进行中=true，UI 置忙防交错） ----
+    val writeBusy: Boolean = false,
 ) {
     /** 是否处于过滤态（Chip 行回显条件：六类全勾 = 无过滤） */
     val hasTypeFilter: Boolean get() = !enabledTypes.containsAll(allFileTypes)
@@ -263,6 +269,20 @@ class FilesViewModel(
     private val appContext: Context,
     /** 2026-09-27 返回根目录修复：浏览位置（源+面包屑）存进程恢复级 SavedStateHandle */
     private val savedBrowser: androidx.lifecycle.SavedStateHandle = androidx.lifecycle.SavedStateHandle(),
+    /**
+     * 在播键源（收藏页与NAS文件管理 T4，设计 §5.2 在播保护）：写操作前查「当前在播条目」的
+     * 账本键。默认 = PlaybackService.activeSpec() 反解（NvLedgerOps.playingKeyFromActiveSpec：
+     * LOCAL=绝对路径原串、NAS=novax:// 剥前缀 + Uri.decode）；服务未运行 → null = 不拦截
+     * （保守缺省）。构造注入仅供 JVM/Robolectric 测试换缝。
+     */
+    internal val playingKeys: NvPlayingKeySource = NvPlayingKeySource { NvLedgerOps.playingKeyFromActiveSpec() },
+    /**
+     * 账本迁移/清理 cipher（收藏页与NAS文件管理 T4 测试缝）：仅用于 ledger 写链
+     * （[ledgerMigrateAfterRename]/[ledgerPurgeAfterDelete]）——Robolectric 无 AndroidKeyStore
+     * （仓内既有结论），VM 单测注入固定密钥软算法 cipher；生产默认 = keystoreCipher 进程单例，
+     * 与 [privacyCipher] 同实例（隐私规则链路仍走 privacyCipher 不受影响）。
+     */
+    internal val ledgerCipher: com.novax.app.data.privacy.NvPrivacyCipher = NvPrivacyCrypto.keystoreCipher(),
 ) : ViewModel() {
 
     private val repo = NvGraph.repository()
@@ -590,8 +610,16 @@ class FilesViewModel(
         }
     }
 
-    /** LOCAL 源长按「重命名」：java.io.File 重命名后刷新目录（含同名防覆盖 + 级联清理旧键；
-     *  目录改名的隐私规则迁移与级联清理同 Room 事务，Task 13） */
+    /**
+     * LOCAL 源长按「重命名」：java.io.File 重命名（含同名防覆盖 BUG-C-R6-01）成功后账本
+     * **升级迁移**（收藏页与NAS文件管理 T4，T3-P1-1 交接红线销点）：原「级联清理」语义废除
+     * （迁移与清除不可共存——迁移后再清除=迁移白做；旧表述「零变化」已失效，本地改名不再
+     * 丢继续观看/收藏，NAS 与 LOCAL 同待遇）：
+     * - Room 四表（favorites/watch_history/media_items/privacy_rules）+ sources 两 JSON 列
+     *   → [NvLedgerOps.migrateKeysForRename]（目录改名内含隐私规则前缀迁移，单事务）；
+     * - DataStore 两持有点（软解路由键/files_last_dir）→ [NvLedgerOps.migratePathKeysForRename]，
+     *   **置于 Room 事务外**（与 Room 无跨存储事务，事务内禁 DataStore IO）。
+     */
     fun renameLocalFile(sourceId: Long, entry: NvFileEntry, newName: String) {
         viewModelScope.launch {
             val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -604,14 +632,14 @@ class FilesViewModel(
                     if (dst.exists()) return@runCatching false
                     val moved = abs.renameTo(dst)
                     if (moved) {
-                        // 隐私级联（Task 13）：目录改名的规则迁移（含嵌套子目录规则）与级联清理同事务；
-                        // T3 改造：级联清理参数改源内相对路径 + isDir（账本层自行推导绝对路径键），
-                        // rename 升级为迁移由 T4 切换 migrateKeysForRename
-                        db.withTransaction {
-                            if (entry.isDir) {
-                                migratePrivacyRulesForRename(sourceId, entry.path, renamedRelPathOf(entry, newName), newName)
-                            }
-                            cascadePurgeLocalKeys(src.entity, entry.path, entry.isDir)
+                        val toRel = renamedRelPathOf(entry, newName)
+                        // 账本迁移（T3-P1-1）：Room 事务在 migrateKeysForRename 内部；DataStore
+                        // 持有点在事务外。迁移失败不回滚文件操作（下次扫描自愈），W 级留痕
+                        runCatching {
+                            NvLedgerOps.migrateKeysForRename(db, ledgerCipher, src.entity, entry.path, toRel, entry.isDir)
+                            NvLedgerOps.migratePathKeysForRename(src.entity, entry.path, toRel, entry.isDir, appContext.playerPrefsStore, appContext.novaxUiPrefs)
+                        }.onFailure { t ->
+                            Log.w(TAG, "ledger migrate after local rename failed: " + t.javaClass.simpleName)
                         }
                     }
                     moved
@@ -628,49 +656,280 @@ class FilesViewModel(
         }
     }
 
-    /** LOCAL 源长按「删除」：java.io.File 删除后刷新目录（含级联清理；目录删除的级联规则
-     *  清理走 NvSecureWipe 管道——缺此步删目录后规则成幽灵锁，Task 13） */
-    fun deleteLocalFile(sourceId: Long, entry: NvFileEntry) {
-        viewModelScope.launch {
-            val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                runCatching {
-                    val src = _sources.value.firstOrNull { it.id == sourceId } ?: return@withContext false
-                    val abs = File(NvPlaybackLauncher.localPath(src.entity.shareOrPath, entry.path))
-                    val deleted = abs.delete()
-                    if (deleted) {
-                        NvSecureWipe.wiping(db) {
-                            if (entry.isDir) deletePrivacyRulesUnderDir(sourceId, entry.path)
-                            cascadePurgeLocalKeys(src.entity, entry.path, entry.isDir)
-                        }
-                    }
-                    deleted
-                }.getOrDefault(false)
-            }
-            if (!ok) android.widget.Toast.makeText(
-                appContext,
-                appContext.getString(R.string.files_delete_failed_toast),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-            retryListing()
+    /**
+     * LOCAL 源长按「删除」→ 泛化单条目删除（收藏页与NAS文件管理 T4）：签名保留兼容既有
+     * FileBrowser 调用点（T5 切换入口）。行为升级=目录递归删除（旧 File.delete() 对非空
+     * 目录恒失败；设计 §5.3 目录删除统一口径 LOCAL + 三 NAS 递归）+ 账本清理走完整管道。
+     */
+    fun deleteLocalFile(sourceId: Long, entry: NvFileEntry) = deleteEntry(sourceId, entry)
+
+    // ---------- 文件写操作（收藏页与NAS文件管理 T4，设计 §5.1/§5.2/§5.3） ----------
+    // 单飞忙态：写动作入口互斥（写进行中拒新写，防删除中途再发起改名交错），NvBrowserUiState.writeBusy
+    // 供 T5 置忙；在播禁写：目标命中当前在播条目（目录叠加子级判定）拒绝执行并提示；
+    // 错误分类：NvWriteErrors.structuredOf（结构化状态码，禁 message.contains）→
+    // NvFileOpsPolicy.classifyWriteFailure → 权限/同名/通用三类 UiMessage 资源串；
+    // 成功后 retryListing。Jellyfin 不入口（repo 门面防御性拒绝，UI 侧 T5 隐藏写项）。
+
+    /** 单飞忙态闸：CAS 互斥 + UI 忙标志（finally 恒复位）。internal=单飞互斥测试缝 */
+    private val writeGate = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal fun tryBeginWrite(): Boolean {
+        if (!writeGate.compareAndSet(false, true)) return false
+        _browser.update { it?.copy(writeBusy = true) }
+        return true
+    }
+
+    internal fun endWrite() {
+        writeGate.set(false)
+        _browser.update { it?.copy(writeBusy = false) }
+    }
+
+    /** 写失败 toast（UiMessage 资源串，VM 不拼原始串） */
+    private fun toastUi(message: UiMessage) {
+        Toast.makeText(appContext, message.resolve(appContext), Toast.LENGTH_SHORT).show()
+    }
+
+    /** 在播禁写判定（无提示纯判定，批量逐项计数用）：命中当前在播条目（目录叠加子级）→ true */
+    private fun isBlockedByPlaying(sourceId: Long, entry: NvFileEntry): Boolean {
+        val key = mediaKeyOf(sourceId, entry)
+        return NvLedgerOps.isWriteTargetPlaying(playingKeys.currentPlayingKey(), key.first, key.second, entry.isDir)
+    }
+
+    /** 在播禁写守卫（单条目动作入口）：命中 → 提示「正在播放请先停止」并返回 true */
+    private fun guardPlayingForWrite(sourceId: Long, entry: NvFileEntry): Boolean {
+        if (!isBlockedByPlaying(sourceId, entry)) return false
+        toastUi(UiMessage(R.string.files_write_err_playing))
+        return true
+    }
+
+    /**
+     * rename/move 成功后的账本迁移（T3-P1-1 红线落地形态）：Room 四表 + sources 两 JSON 列
+     * 单事务（[NvLedgerOps.migrateKeysForRename] 自包事务）；DataStore 两持有点在事务外
+     * （[NvLedgerOps.migratePathKeysForRename]）。**迁移与清除不可共存**：本链路绝不触碰
+     * purgeInsideWipe/purgeKeysForDelete。失败不回滚文件操作（服务器/文件系统已改名，
+     * 下次扫描自愈），W 级留痕。
+     */
+    private suspend fun ledgerMigrateAfterRename(source: SourceEntity, fromRel: String, toRel: String, isDir: Boolean) {
+        runCatching {
+            NvLedgerOps.migrateKeysForRename(db, ledgerCipher, source, fromRel, toRel, isDir)
+            NvLedgerOps.migratePathKeysForRename(source, fromRel, toRel, isDir, appContext.playerPrefsStore, appContext.novaxUiPrefs)
+        }.onFailure { t ->
+            Log.w(TAG, "ledger migrate after rename failed: " + t.javaClass.simpleName)
         }
     }
 
     /**
-     * LOCAL 级联清理（BUG-C-R6-05）→ 收藏页与NAS文件管理 T3 改造为转调统一清理层
-     * [NvLedgerOps.purgeInsideWipe]（wipe 内核 DAO-only + 三套键逐表映射修正：旧实现把 abs
-     * 直喂 media_items 的 (sourceId, path) 查询，root≠"/" 源隐性漏匹配——本层按源根做
-     * abs→rel 转换）+ [NvLedgerOps.purgePathKeysForDelete]（软解路由键删除；files_last_dir
-     * 按 T1/T3 契约 delete 不动自愈回落）。本函数只在既有调用方的外层管道内执行
-     * （delete 流自带 NvSecureWipe.wiping、rename 流自带 withTransaction），故取 wipe 内核
-     * 而非自包管道的 purgeKeysForDelete（避免嵌套 wiping 在事务内反复 PRAGMA 跳线程）。
-     * [relPath] = 源内相对路径（NvFileEntry.path 口径）；rename 场景的调用点仍走本清理
-     * （既有「清除」语义零变化），T4 升级为迁移时切换 NvLedgerOps.migrateKeysForRename。
+     * delete 成功后的账本清理（完整管道首次接线，简报 T4 范围⑤）：[NvLedgerOps.purgeKeysForDelete]
+     * = NvSecureWipe.wiping 管道（secure_delete=ON → DAO 删行 → checkpoint）+ wipe 内核
+     * DAO-only 四表清理（含目录 privacy_rules 级联 + 缩略图文件删）+ sources 两 JSON 列命中项
+     * 移除；[NvLedgerOps.purgePathKeysForDelete] 另清软解路由键（files_last_dir 按契约自愈回落
+     * 不清）。不自包外层 wiping（purgeKeysForDelete 已含完整管道，嵌套 wiping=事务内反复
+     * PRAGMA 跳线程，T3 kdoc 口径）。
      */
-    private suspend fun cascadePurgeLocalKeys(source: SourceEntity, relPath: String, isDir: Boolean) {
+    private suspend fun ledgerPurgeAfterDelete(source: SourceEntity, relPath: String, isDir: Boolean) {
         runCatching {
-            NvLedgerOps.purgeInsideWipe(db, privacyCipher, source, relPath, isDir)
+            NvLedgerOps.purgeKeysForDelete(db, ledgerCipher, source, relPath, isDir)
             NvLedgerOps.purgePathKeysForDelete(source, relPath, isDir, appContext.playerPrefsStore)
+        }.onFailure { t ->
+            Log.w(TAG, "ledger purge after delete failed: " + t.javaClass.simpleName)
         }
+    }
+
+    /**
+     * NAS/LOCAL 单条目重命名（SMB/WebDAV/SFTP/LOCAL，T5 长按菜单接线）：repo 门面路由
+     * （SFTP 含调用侧同名预检 T2-P2-1）→ 成功后账本迁移（[ledgerMigrateAfterRename]）。
+     */
+    fun renameEntry(sourceId: Long, entry: NvFileEntry, newName: String) {
+        if (!tryBeginWrite()) return
+        viewModelScope.launch {
+            try {
+                if (guardPlayingForWrite(sourceId, entry)) return@launch
+                val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return@launch
+                val toRel = renamedRelPathOf(entry, newName)
+                val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { repo.rename(src, entry.path, toRel) }.getOrElse { Result.failure(it) }
+                }
+                if (result.isSuccess) {
+                    ledgerMigrateAfterRename(src, entry.path, toRel, entry.isDir)
+                } else {
+                    result.exceptionOrNull()?.let { toastUi(writeFailureMessage(it)) }
+                }
+                retryListing()
+            } finally {
+                endWrite()
+            }
+        }
+    }
+
+    /**
+     * 单条目删除（LOCAL + SMB/WebDAV/SFTP，T5 长按菜单接线）：repo 门面删除（目录递归：
+     * LOCAL deleteRecursively / SMB rmdir deleteChildren / SFTP 客户端递归 symlink 不下钻 /
+     * WebDAV 服务器递归）→ 成功后账本清理完整管道（[ledgerPurgeAfterDelete]）。
+     * [entry.path] 原样透传——目录条目统一带尾 "/"（NvFileEntry 口径；WebDAV DELETE 按尾
+     * 斜杠判集合，T2-P2-2 入参口径），账本层内部 normalize 三套键空间。
+     */
+    fun deleteEntry(sourceId: Long, entry: NvFileEntry) {
+        if (!tryBeginWrite()) return
+        viewModelScope.launch {
+            try {
+                if (guardPlayingForWrite(sourceId, entry)) return@launch
+                val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return@launch
+                val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { repo.delete(src, entry.path, entry.isDir) }.getOrElse { Result.failure(it) }
+                }
+                if (result.isSuccess) {
+                    ledgerPurgeAfterDelete(src, entry.path, entry.isDir)
+                } else {
+                    result.exceptionOrNull()?.let { toastUi(writeFailureMessage(it)) }
+                }
+                retryListing()
+            } finally {
+                endWrite()
+            }
+        }
+    }
+
+    /**
+     * 单条目移动（同源内，T5 目录选择器接线）：防环判定在 repo.move 内（isMoveIntoSelf：
+     * 目标在来源子树内或精确相等 → 拒绝，UI 选择器同判定=双重防线）；目标全路径推导
+     * （[NvFileOpsPolicy.moveTargetPath]）与 repo 内部推导同构，账本迁移键一致。
+     */
+    fun moveTo(sourceId: Long, entry: NvFileEntry, targetDirPath: String) {
+        if (!tryBeginWrite()) return
+        viewModelScope.launch {
+            try {
+                if (guardPlayingForWrite(sourceId, entry)) return@launch
+                val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return@launch
+                val toRel = NvFileOpsPolicy.moveTargetPath(targetDirPath, NvPaths.fileNameOf(entry.path))
+                val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { repo.move(src, entry.path, targetDirPath) }.getOrElse { Result.failure(it) }
+                }
+                if (result.isSuccess) {
+                    ledgerMigrateAfterRename(src, entry.path, toRel, entry.isDir)
+                } else {
+                    result.exceptionOrNull()?.let { toastUi(writeFailureMessage(it)) }
+                }
+                retryListing()
+            } finally {
+                endWrite()
+            }
+        }
+    }
+
+    /**
+     * 新建文件夹（作用于当前目录，T5 ⋯ 工具抽屉接线）：[dirPath] = 新目录完整源内路径。
+     * 不做在播守卫（新建目录不触碰既有条目；撞在播路径由同名预检/服务器裁决拒绝）。
+     */
+    fun mkdir(sourceId: Long, dirPath: String) {
+        if (!tryBeginWrite()) return
+        viewModelScope.launch {
+            try {
+                val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return@launch
+                val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { repo.mkdir(src, dirPath) }.getOrElse { Result.failure(it) }
+                }
+                if (result.isFailure) result.exceptionOrNull()?.let { toastUi(writeFailureMessage(it)) }
+                retryListing()
+            } finally {
+                endWrite()
+            }
+        }
+    }
+
+    /**
+     * 批量删除（LOCAL + 三 NAS，多选底栏 T5 接线；设计 §5.3）：逐项执行、单项失败不中止；
+     * 在播条目按项拒绝（计入失败）；结束按 done/failed 汇总 UiMessage（全部在播拒绝 →
+     * 在播提示）；完成统一刷新 + 退出多选。逐项账本清理走 [ledgerPurgeAfterDelete] 完整管道。
+     */
+    fun deleteSelected(sourceId: Long, entries: List<NvFileEntry>) {
+        if (!tryBeginWrite()) return
+        viewModelScope.launch {
+            try {
+                val src = _sources.value.firstOrNull { it.id == sourceId }?.entity
+                var done = 0
+                var errors = 0
+                var blocked = 0
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    entries.forEach { e ->
+                        if (isBlockedByPlaying(sourceId, e)) {
+                            blocked++
+                            return@forEach
+                        }
+                        if (src == null) {
+                            errors++
+                            return@forEach
+                        }
+                        val ok = runCatching { repo.delete(src, e.path, e.isDir) }
+                            .getOrElse { Result.failure(it) }
+                        if (ok.isSuccess) {
+                            ledgerPurgeAfterDelete(src, e.path, e.isDir)
+                            done++
+                        } else {
+                            errors++
+                        }
+                    }
+                }
+                toastBatchSummary(done, errors, blocked,
+                    allClear = R.plurals.files_batch_deleted,
+                    allFailed = R.plurals.files_delete_failed_count,
+                    partial = R.string.files_batch_delete_summary)
+                exitSelectionMode()
+                retryListing()
+            } finally {
+                endWrite()
+            }
+        }
+    }
+
+    /**
+     * 批量移动（同源内，多选底栏 T5 接线；设计 §5.3）：口径同 [deleteSelected]；逐项防环
+     * （[NvFileOpsPolicy.isMoveIntoSelf]：目标在来源子树内或精确相等 → 计入失败，repo.move
+     * 内同判定=双重防线）。
+     */
+    fun moveSelected(sourceId: Long, entries: List<NvFileEntry>, targetDirPath: String) {
+        if (!tryBeginWrite()) return
+        viewModelScope.launch {
+            try {
+                val src = _sources.value.firstOrNull { it.id == sourceId }?.entity
+                var done = 0
+                var errors = 0
+                var blocked = 0
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    entries.forEach { e ->
+                        if (isBlockedByPlaying(sourceId, e)) {
+                            blocked++
+                            return@forEach
+                        }
+                        if (src == null || NvFileOpsPolicy.isMoveIntoSelf(e.path, targetDirPath)) {
+                            errors++
+                            return@forEach
+                        }
+                        val toRel = NvFileOpsPolicy.moveTargetPath(targetDirPath, NvPaths.fileNameOf(e.path))
+                        val ok = runCatching { repo.move(src, e.path, targetDirPath) }
+                            .getOrElse { Result.failure(it) }
+                        if (ok.isSuccess) {
+                            ledgerMigrateAfterRename(src, e.path, toRel, e.isDir)
+                            done++
+                        } else {
+                            errors++
+                        }
+                    }
+                }
+                toastBatchSummary(done, errors, blocked,
+                    allClear = R.plurals.files_batch_moved,
+                    allFailed = R.plurals.files_move_failed_count,
+                    partial = R.string.files_batch_move_summary)
+                exitSelectionMode()
+                retryListing()
+            } finally {
+                endWrite()
+            }
+        }
+    }
+
+    /** 批量汇总 toast：消息选择走 [batchSummaryMessage] 纯函数（JVM 可锚） */
+    private fun toastBatchSummary(done: Int, errors: Int, blocked: Int, allClear: Int, allFailed: Int, partial: Int) {
+        toastUi(batchSummaryMessage(done, errors, blocked, allClear, allFailed, partial))
     }
 
     private fun toUiSource(e: SourceEntity): NvSource? {
@@ -1592,33 +1851,15 @@ class FilesViewModel(
     }
 
     /**
-     * 删除目录的级联规则清理：精确 + 嵌套（内存解密段边界匹配）；解不开（BROKEN）不动 fail-closed。
-     * T3 收口：实现移至 NvLedgerOps.deletePrivacyRulesUnderDir（与账本迁移/清理同层复用），
-     * 本壳保留原签名委托，既有调用点零改动。
+     * 删除目录的级联规则清理壳已随收藏页与NAS文件管理 T4 移除（原唯一调用点 delete 流已
+     * 切换 [NvLedgerOps.purgeKeysForDelete] 完整管道，目录的 privacy_rules 级联在 wipe 内核
+     * deletePrivacyRulesUnderDir 自含）；改名侧迁移壳同步移除（rename 流切换
+     * NvLedgerOps.migrateKeysForRename，目录的 privacy_rules 前缀迁移自含）。
      */
-    private suspend fun deletePrivacyRulesUnderDir(sourceId: Long, dirPath: String) {
-        NvLedgerOps.deletePrivacyRulesUnderDir(privacyCipher, db.privacyRuleDao(), sourceId, dirPath)
-    }
 
     /** 本地目录改名后的新源内相对路径：同级 + 新名（NvPaths 归一口径） */
     private fun renamedRelPathOf(entry: NvFileEntry, newName: String): String =
         NvPaths.join(NvPaths.parentOf(NvPaths.normalize(entry.path)), newName)
-
-    /**
-     * 应用内目录改名（LOCAL）的隐私规则迁移（spec §6「应用内改名→DB 事务迁移」）：
-     * 精确命中规则与嵌套子目录规则整体改写新路径前缀，精确命中同步展示名。
-     * 加密失败 fail-closed 不动规则（外部改名指纹对账兜底）；解不开（BROKEN）不动。
-     * T3 收口：实现移至 NvLedgerOps.migratePrivacyRulesForRename（逻辑逐行保持），本壳
-     * 保留原签名委托，既有调用点零改动。
-     */
-    private suspend fun migratePrivacyRulesForRename(
-        sourceId: Long,
-        oldDirPath: String,
-        newDirPath: String,
-        newDisplayName: String,
-    ) {
-        NvLedgerOps.migratePrivacyRulesForRename(privacyCipher, db.privacyRuleDao(), sourceId, oldDirPath, newDirPath, newDisplayName)
-    }
 
     private suspend fun toastPrivacy(resId: Int) {
         withContext(Dispatchers.Main) {
@@ -1693,6 +1934,8 @@ class FilesViewModel(
                     persistLastDir(sourceId, breadcrumb)
                     // 2026-09-27 用户需求：列目录成功即整目录批量置顶抽封面（不等滚到可见行）
                     primeThumbsForFolder(sourceId, entries)
+                    // 收藏页与NAS文件管理 T4：存量收藏懒治理（零网络，浏览到即自愈）
+                    governFavoritesAfterListing(sourceId, entries)
                     restartSubSearchIfNeeded(sourceId, breadcrumb)
                 },
                 onFailure = { e ->
@@ -1756,6 +1999,55 @@ class FilesViewModel(
     fun retryListing() {
         val b = _browser.value ?: return
         listDir(b.sourceId, b.breadcrumb)
+    }
+
+    // ---------- 存量收藏懒治理（收藏页与NAS文件管理 T4，设计 §5.4，零网络） ----------
+
+    /** 本 VM 生命周期内已治理过的收藏路径（sid:path 键；同目录重列/回访不重复写 DAO） */
+    private val governedFavPaths: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 列目录成功后的存量收藏懒治理（[listDirInternal] 成功路径调用）：
+     * - 目录条目：收藏行 kind≠FOLDER（旧版长按目录收藏落库 kind=MOVIE）→ 批量改写
+     *   [NvFavoriteDirect.rekindFoldersBatch]（明文键 + HMAC hash 键双口径，密文行一并治理；
+     *   HMAC 收口在封装层，VM 不持密钥口径）——目录键有嵌套语义（收藏页按 kind 出卡），
+     *   锁定内容的密文目录行同样要自愈，故按「本源存在收藏即整批治理 + 会话 memo 节流」；
+     * - 文件条目：favoriteKeys（明文键）命中的行缺 sizeBytes（存量行）→
+     *   [NvFavoriteDirect.backfillSizeIfAbsent]（只填 IS NULL 行，不覆盖收藏时快照）；
+     *   密文文件行不走此路径——它们由设计 §5.4 收藏页 stat 兜底回填（T7）。
+     * 全程零网络；失败静默（懒治理绝不打扰浏览）。
+     */
+    private fun governFavoritesAfterListing(sourceId: Long, entries: List<com.novax.app.data.NvFileEntry>) {
+        // [entries] 为仓库模型（repo.list 产物），经 toUiEntries 同口径换型后键判定走 mediaKeyOf
+        val uiEntries = toUiEntries(entries)
+        val favKeys = _favoriteKeys.value
+        if (favKeys.isEmpty()) return   // 无任何收藏：最快路径直接返回
+        val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return
+        // 收藏键 sid 半边（mediaKeyOf 口径）：LOCAL=null、NAS=sourceId——同一源内全部条目一致
+        val keySid: Long? = if (src.type == SourceType.LOCAL) null else sourceId
+        val dirPaths = mutableListOf<String>()
+        val sizeBackfills = mutableListOf<Pair<String, Long>>()
+        uiEntries.forEach { e ->
+            val key = mediaKeyOf(sourceId, e)
+            val memoKey = (key.first?.toString() ?: "local") + ":" + key.second
+            val isDirHit = e.isDir
+            val isFileHit = !e.isDir && key in favKeys
+            if (!isDirHit && !isFileHit) return@forEach
+            if (!governedFavPaths.add(memoKey)) return@forEach   // 本会话已治理
+            if (isDirHit) dirPaths += key.second else sizeBackfills += key.second to e.size
+        }
+        if (dirPaths.isEmpty() && sizeBackfills.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                if (dirPaths.isNotEmpty()) NvFavoriteDirect.rekindFoldersBatch(db, keySid, dirPaths)
+                sizeBackfills.forEach { (p, s) ->
+                    NvFavoriteDirect.backfillSizeIfAbsent(db, keySid, p, s)
+                }
+            }.onFailure { t ->
+                Log.w(TAG, "favorites lazy govern failed: " + t.javaClass.simpleName)
+            }
+        }
     }
 
     // ---------- C5 二期 5.1 类型过滤 ----------
@@ -1986,34 +2278,12 @@ class FilesViewModel(
         }
     }
 
-    /** 批量删除（仅 LOCAL 源调用）：逐个删除后刷新目录并退出多选（含级联清理与目录级联规则清理，Task 13） */
-    fun deleteSelectedLocal(sourceId: Long, entries: List<NvFileEntry>) {
-        viewModelScope.launch {
-            var failed = 0
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
-                val src = _sources.value.firstOrNull { it.id == sourceId }
-                if (src != null) {
-                    entries.forEach { e ->
-                        val abs = File(NvPlaybackLauncher.localPath(src.entity.shareOrPath, e.path))
-                        val ok = runCatching { abs.delete() }.getOrDefault(false)
-                        if (ok) {
-                            NvSecureWipe.wiping(db) {
-                                if (e.isDir) deletePrivacyRulesUnderDir(sourceId, e.path)
-                                cascadePurgeLocalKeys(src.entity, e.path, e.isDir)
-                            }
-                        } else failed++
-                    }
-                }
-            }
-            if (failed > 0) Toast.makeText(
-                appContext,
-                appContext.resources.getQuantityString(R.plurals.files_delete_failed_count, failed, failed),
-                Toast.LENGTH_SHORT,
-            ).show()
-            exitSelectionMode()
-            retryListing()
-        }
-    }
+    /**
+     * 批量删除（仅 LOCAL 源的旧入口）→ 泛化 [deleteSelected]（收藏页与NAS文件管理 T4：
+     * LOCAL + 三 NAS 同口径，混合文件+目录逐项执行、在播按项拒绝、done/failed 汇总）。
+     * 签名保留兼容既有 FileBrowser 调用点（T5 切换入口）。
+     */
+    fun deleteSelectedLocal(sourceId: Long, entries: List<NvFileEntry>) = deleteSelected(sourceId, entries)
 
     /** 文件行点击 → 播放地址：NAS 源 novax://<sourceId><encoded path>；LOCAL 直接绝对路径。
      *  与 NvPlaybackLauncher.resumeFrom 同构（同一构造函数），保证历史/续播键一致不重复 */
@@ -2665,6 +2935,44 @@ class FilesViewModel(
 
     companion object {
         private const val TAG = "FilesViewModel"
+
+        /**
+         * 写失败 → 三类 UiMessage（companion 纯函数，JVM 单测锚定）：预检同名直映
+         * （NvNameCollisionException，LOCAL exists 预检 / SFTP statExistence 预检 / SMB mkdir
+         * 双查预检），其余按协议结构化状态码三分类（WebDAV 403/412/405、SMB NTSTATUS、
+         * SFTP StatusCode——策略内集中，禁 message.contains）。
+         */
+        internal fun writeFailureMessage(t: Throwable): UiMessage {
+            val structured = NvWriteErrors.structuredOf(t)
+            if (structured.nameCollision) return UiMessage(R.string.files_write_err_name_exists)
+            return when (NvFileOpsPolicy.classifyWriteFailure(structured.smbStatus, structured.sftpStatus, structured.httpCode)) {
+                NvFileOpsPolicy.WriteErrorKind.PERMISSION_DENIED -> UiMessage(R.string.files_write_err_permission)
+                NvFileOpsPolicy.WriteErrorKind.NAME_COLLISION -> UiMessage(R.string.files_write_err_name_exists)
+                NvFileOpsPolicy.WriteErrorKind.GENERIC -> UiMessage(R.string.files_write_err_generic)
+            }
+        }
+
+        /**
+         * 批量汇总消息选择（设计 §5.3 done/failed 汇总，companion 纯函数 JVM 单测锚定）：
+         * 全部为在播拒绝（blocked>0 且零完成零错误）→ 在播提示；全成 → allClear plurals；
+         * 全败 → allFailed plurals；混合 → partial 汇总串（done, failed）。
+         */
+        internal fun batchSummaryMessage(
+            done: Int,
+            errors: Int,
+            blocked: Int,
+            allClear: Int,
+            allFailed: Int,
+            partial: Int,
+        ): UiMessage {
+            val failed = errors + blocked
+            return when {
+                blocked > 0 && done == 0 && errors == 0 -> UiMessage(R.string.files_write_err_playing)
+                failed == 0 -> UiMessage(allClear, listOf(done), count = done)
+                done == 0 -> UiMessage(allFailed, listOf(failed), count = failed)
+                else -> UiMessage(partial, listOf(done, failed))
+            }
+        }
 
         /** SavedStateHandle 键：上次浏览的源 ID 与面包屑（「/」join 的目录段） */
         private const val KEY_BROWSER_SOURCE_ID = "browser_source_id"

@@ -299,4 +299,23 @@
 
     <!-- 2026-11-01 機構整改 §2.2-4：ソースカードの平文パスワード可視バッジ -->
     <string name="files_src_pwd_plain_badge">パスワード未暗号化</string>
+
+    <!-- 2026-11-30 お気に入りとNASファイル管理 T4：ファイル書き込み操作（名前変更/削除/移動/新規フォルダー）のエラー分類と再生中書き込み禁止 -->
+    <string name="files_write_err_permission">権限が拒否されました：サーバーがこの操作を拒否しました</string>
+    <string name="files_write_err_name_exists">同じ名前の項目が既に存在します</string>
+    <string name="files_write_err_generic">操作に失敗しました。再試行してください</string>
+    <string name="files_write_err_playing">その項目は再生中です。名前変更や削除の前に再生を停止してください</string>
+
+    <!-- 一括削除/移動のサマリー（項目ごとに実行、個別の失敗でも中断しない） -->
+    <plurals name="files_batch_deleted">
+        <item quantity="other">%1$d件の項目を削除しました</item>
+    </plurals>
+    <string name="files_batch_delete_summary">%1$d件削除 · %2$d件失敗</string>
+    <plurals name="files_batch_moved">
+        <item quantity="other">%1$d件の項目を移動しました</item>
+    </plurals>
+    <string name="files_batch_move_summary">%1$d件移動 · %2$d件失敗</string>
+    <plurals name="files_move_failed_count">
+        <item quantity="other">%1$d件の移動に失敗しました</item>
+    </plurals>
 </resources>

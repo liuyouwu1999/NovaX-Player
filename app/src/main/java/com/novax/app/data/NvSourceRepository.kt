@@ -214,13 +214,27 @@ class NvSourceRepository(
     // SFTP 裸 rename 空标志位）+ 预检（SMB 双查 / SFTP statExistence / LOCAL dst.exists()）；
     // SMB 源级禁写门控（未选共享/虚拟前缀）在 SmbClient.gatedWrite（建连前拒绝）。
 
-    /** 重命名（同目录改名与跨目录移动共用底层；协议层实现见各 client 写方法 kdoc） */
+    /**
+     * 重命名（同目录改名与跨目录移动共用底层；协议层实现见各 client 写方法 kdoc）。
+     * SFTP 调用侧同名预检（收藏页与NAS文件管理 T2-P2-1 移交项销点）：OpenSSH 裸 rename
+     * 撞已存在目标回 FAILURE（无独立状态码可分类），命中即短路抛 NvNameCollisionException
+     * → VM 同名文案；WebDAV/SMB 不加预检（Overwrite: F / replaceIfExists=false 是硬保障，
+     * 设计 §5.1）。
+     */
     suspend fun rename(source: SourceEntity, fromPath: String, toPath: String): Result<Unit> =
         when (source.type) {
             SourceType.SMB -> smb.rename(source, fromPath, toPath)
             SourceType.WEBDAV -> webdav.rename(source, fromPath, toPath)
             SourceType.LOCAL -> renameLocal(source, fromPath, toPath)
-            SourceType.SFTP -> sftp.rename(source, fromPath, toPath)
+            SourceType.SFTP -> {
+                if (sftp.targetExists(source, toPath)) {
+                    Result.failure(
+                        com.novax.app.data.fileops.NvNameCollisionException("SFTP rename target exists"),
+                    )
+                } else {
+                    sftp.rename(source, fromPath, toPath)
+                }
+            }
             // Jellyfin 不做文件管理（设计 §2 非目标；UI 隐藏写项，此处防御性拒绝）
             SourceType.JELLYFIN -> Result.failure(writeUnsupported(source))
         }

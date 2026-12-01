@@ -6,6 +6,7 @@ import com.novax.app.data.fileops.NvWriteErrors
 import kotlinx.coroutines.runBlocking
 import net.schmizz.sshj.sftp.FileMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -83,5 +84,26 @@ class SftpClientWriteTest {
         val result = newClient().mkdir(refusedSource(), "/newdir")
         assertTrue(result.isFailure)
         assertTrue(newClient().isConnectionDeath(result.exceptionOrNull()!!))
+    }
+
+    // ---------- 调用侧同名预检通道（收藏页与NAS文件管理 T4 销 T2-P2-1） ----------
+
+    @Test
+    fun targetExists_precheckFailure_returnsFalse_allowWrite() = runBlocking {
+        // 预检失败（loopback 拒连）保守返 false = 放行写——服务器端裸 rename 拒同名是硬保障，
+        // 绝不因预检失败阻断合法写（SftpClient.targetExists kdoc 契约）
+        assertFalse(newClient().targetExists(refusedSource(), "/maybe-existing.mkv"))
+    }
+
+    @Test
+    fun repoRename_sftp_precheckFailure_notMisreportedAsNameCollision() = runBlocking {
+        // repo 门面 SFTP 分支：预检失败（返 false）→ 继续走裸 rename → 连接失败，
+        // 失败 Result 的异常不是 NvNameCollisionException（预检失败不得误报「同名」）
+        val repo = com.novax.app.data.NvSourceRepository(sftp = newClient())
+        val result = repo.rename(refusedSource(), "/a.mkv", "/b.mkv")
+        assertTrue(result.isFailure)
+        val ex = result.exceptionOrNull()!!
+        assertFalse("预检失败不得误报同名", ex is com.novax.app.data.fileops.NvNameCollisionException)
+        assertTrue(newClient().isConnectionDeath(ex))
     }
 }

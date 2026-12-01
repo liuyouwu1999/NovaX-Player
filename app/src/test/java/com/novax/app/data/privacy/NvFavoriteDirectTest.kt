@@ -63,6 +63,17 @@ class NvFavoriteDirectTest {
             val i = rows.indexOfFirst { it.sourceId == sourceId && it.path == path }
             if (i >= 0) rows[i] = rows[i].copy(sizeBytes = sizeBytes)
         }
+        // 收藏页与NAS文件管理 T4 新增 DAO 方法（懒治理）：Fake 仅承载「命中即改写」语义供既有用例复用
+        override suspend fun updateSizeBytesIfNull(sourceId: Long?, path: String, sizeBytes: Long) {
+            val i = rows.indexOfFirst { it.sourceId == sourceId && it.path == path && it.sizeBytes == null }
+            if (i >= 0) rows[i] = rows[i].copy(sizeBytes = sizeBytes)
+        }
+        override suspend fun updateKindForPaths(sourceId: Long?, paths: List<String>, kind: String) {
+            val hit = paths.toSet()
+            for (i in rows.indices) {
+                if (rows[i].sourceId == sourceId && rows[i].path in hit) rows[i] = rows[i].copy(kind = kind)
+            }
+        }
     }
 
     private fun base(

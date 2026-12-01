@@ -269,6 +269,24 @@ class SftpClient(
             sftp.mkdir(remote)
         }
 
+    /**
+     * rename/move 的调用侧同名预检通道（收藏页与NAS文件管理 T2-P2-1 移交项，T4 接线）：
+     * OpenSSH 对已存在目标的裸 rename 回 FAILURE（无独立状态码）——服务器端裁决无法
+     * 结构化升格为「同名」文案（NvFileOpsPolicy 口径：FAILURE 保持 GENERIC），调用侧
+     * 预检命中即抛 [com.novax.app.data.fileops.NvNameCollisionException] 短路出同名文案。
+     * 返回目标是否已存在；stat 本身失败（断连等）返 false 保守放行——服务器端裸 rename
+     * 拒同名是硬保障，预检只作快速反馈（设计 §5.1，绝不因预检失败阻断合法写）。
+     */
+    suspend fun targetExists(source: SourceEntity, path: String): Boolean = withContext(io) {
+        runCatching {
+            ensureConnected(source).sftp.statExistence(SftpPaths.remotePath(source.shareOrPath, path)) != null
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            // 隐私红线：异常 message 可能含远程路径，出口过脱敏
+            Log.w("NvSftp", NvPrivacyRedactor.redactText("statExistence precheck failed (allowing write): ${e.message}", null))
+        }.getOrDefault(false)
+    }
+
     private fun deleteDirRecursive(sftp: SFTPClient, dir: String) {
         for (info in sftp.ls(dir)) {
             if (info.name == "." || info.name == "..") continue

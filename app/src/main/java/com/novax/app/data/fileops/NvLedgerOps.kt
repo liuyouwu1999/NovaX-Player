@@ -26,6 +26,7 @@ import com.novax.app.data.privacy.NvPrivacyIndex
 import com.novax.app.data.privacy.NvSecureWipe
 import com.novax.app.data.scanner.ScanRoots
 import com.novax.app.player.NvHistoryDirect
+import com.novax.app.player.PlaybackService
 import com.novax.app.player.SOFT_ROUTE_KEY_PREFIX
 import java.io.File
 
@@ -106,14 +107,66 @@ object NvLedgerOps {
         return NvPaths.normalize(cur.second) == NvPaths.normalize(path)
     }
 
+    /**
+     * 写操作目标是否命中在播保护（收藏页与NAS文件管理 T4 接线，T3-P2-6 移交项销点）：
+     * - 精确条目：[isCurrentlyPlaying]（文件写目标必经）；
+     * - 目录目标（rename/delete/move 的对象是目录）：叠加子级判定——在播条目落在该目录
+     *   前缀之下同样拒绝（否则目录改名/删除后 NvHistoryWriter 按旧 path 键续写，迁移/清理
+     *   后新旧两行并存的幽灵行，设计 §5.2「在播保护」的目录形态）。
+     * 精确相等含目录自身在播（正在播放的目录条目不可右键操作同口径）。
+     */
+    fun isWriteTargetPlaying(
+        currentPlayingKey: Pair<Long?, String>?,
+        sourceId: Long?,
+        path: String,
+        isDir: Boolean,
+    ): Boolean {
+        if (isCurrentlyPlaying(currentPlayingKey, sourceId, path)) return true
+        if (!isDir) return false
+        val cur = currentPlayingKey ?: return false
+        if (cur.first != sourceId) return false
+        return NvPaths.isChildOf(NvPaths.normalize(path), NvPaths.normalize(cur.second))
+    }
+
+    // ---------- 在播键反解（PlaybackService → 账本键，T4 注入 NvPlayingKeySource 用） ----------
+
+    /**
+     * 默认在播键源取值：从 PlaybackService.activeSpec() 反解当前在播条目的账本键
+     * （服务未运行 / 无会话规格 → null = 不拦截，保守缺省）。
+     */
+    fun playingKeyFromActiveSpec(): Pair<Long?, String>? {
+        val spec = PlaybackService.activeSpec() ?: return null
+        return playingKeyOfSpecUrl(spec.videoUrl, spec.novaxSource)
+    }
+
+    /**
+     * 会话规格 → 账本键反解（playUrl 构造的逆形，纯函数可测）：
+     * - LOCAL 源：videoUrl 即绝对路径原串（NvPlaybackLauncher.localPath 口径）→ (null, url)；
+     * - 其余源（novax 逻辑键）：`novax://<id>` + Uri.encode(normalize(path), "/") → 剥前缀 +
+     *   Uri.decode 还原 (sourceId, 源内路径)；前缀不符 / id 段边界不咬（"novax://5" 不吃
+     *   "novax://55/x"，与 softRouteBodyHits 同款防御）/ 非路径开头 → null（反解不猜）。
+     * JELLYFIN 会话的 novax 键同样可反解（其账本键形态一致；写操作本就不入口，反解仅用于
+     * 与其他源目标比较，sid 不同恒不命中）。
+     */
+    internal fun playingKeyOfSpecUrl(videoUrl: String, source: SourceEntity?): Pair<Long?, String>? {
+        source ?: return null
+        if (source.type == SourceType.LOCAL) return null to videoUrl
+        val prefix = "novax://" + source.id
+        if (!videoUrl.startsWith(prefix)) return null
+        val encoded = videoUrl.substring(prefix.length)
+        if (!encoded.startsWith("/")) return null
+        return source.id to Uri.decode(encoded)
+    }
+
     // ---------- Room 账本（四表 + sources 两 JSON 列） ----------
 
     /**
      * 改名/移动的账本键迁移（Room withTransaction 单事务）：favorites / watch_history /
      * media_items 三表键改写（UNIQUE 碰撞先删目标行）+ 目录改名的 privacy_rules 前缀迁移 +
      * sources.scanRoots / excludedDirs JSON 前缀改写（T1 rewritePathsInJson，null=全删回退
-     * 扫根的既有契约）。[source] 须传当前库内行（SourceDao.update 整行回写，与
-     * FilesViewModel.setDirsExcluded 同风险口径）。JELLYFIN 无文件系统语义 → no-op 防御。
+     * 扫根的既有契约）。[source] 供键推导（type/shareOrPath/id）；JSON 两列回写前经
+     * SourceDao.getById 重读库内最新行（T3-P2-2：防 stale 整行回写）。
+     * JELLYFIN 无文件系统语义 → no-op 防御。
      */
     suspend fun migrateKeysForRename(
         db: MediaDb,
@@ -175,6 +228,9 @@ object NvLedgerOps {
      * 中的调用方复用（FilesViewModel 既有 delete 流自带外层 wiping / rename 流自带
      * withTransaction——嵌套 wiping 会在事务内反复 PRAGMA 跳线程，刻意拆开）。
      * 独立调用删除场景一律走 [purgeKeysForDelete]（管道完整）。
+     * JELLYFIN no-op 防御（T3-P2-1 移交项销点）：本内核会被既有调用方的外层管道直接复用，
+     * 不经 [purgeKeysForDelete] 的前置守卫——此处重复同款守卫保证任何复用路径下 Jellyfin
+     * 会话（无文件系统条目语义）都不产生账本写。
      */
     internal suspend fun purgeInsideWipe(
         db: MediaDb,
@@ -183,6 +239,10 @@ object NvLedgerOps {
         path: String,
         isDir: Boolean,
     ) {
+        if (source.type == SourceType.JELLYFIN) {
+            Log.w(TAG, "ledger purge skipped inside wipe: jellyfin has no fs entry source=" + source.id)
+            return
+        }
         val k = renameKeysOf(source, path, path)
         purgeFavorites(db.favoriteDao(), cipher, k, isDir)
         purgeHistory(db.watchHistoryDao(), cipher, k, isDir)
@@ -589,13 +649,20 @@ object NvLedgerOps {
         }
     }
 
-    /** sources.scanRoots / excludedDirs JSON 前缀改写 + 整行回写（无命中不重编码不回写） */
+    /**
+     * sources.scanRoots / excludedDirs JSON 前缀改写 + 整行回写（无命中不重编码不回写）。
+     * T3-P2-2 移交项销点：回写基于 **getById 重读的库内最新行**，不信任调用方传入的
+     * [source] 整行——传参行在连接/浏览/向导链路中可能已 stale（改昵称/改扫根后未重新读取），
+     * 整行回写会把 stale 列覆盖回库；键推导（type/shareOrPath/id）不受影响仍用传参行
+     * （三者在写操作期间不变）。库内行已不存在（删源竞态）→ 跳过回写。
+     */
     private suspend fun rewriteSourcePathColumns(dao: SourceDao, source: SourceEntity, k: RenameKeys, isDelete: Boolean) {
-        val newRoots = ScanRoots.rewritePathsInJson(source.scanRoots, k.relFrom, k.relTo, isDelete)
-        val newExcluded = ScanRoots.rewritePathsInJson(source.excludedDirs, k.relFrom, k.relTo, isDelete)
-        if (newRoots != source.scanRoots || newExcluded != source.excludedDirs) {
+        val fresh = dao.getById(source.id) ?: return
+        val newRoots = ScanRoots.rewritePathsInJson(fresh.scanRoots, k.relFrom, k.relTo, isDelete)
+        val newExcluded = ScanRoots.rewritePathsInJson(fresh.excludedDirs, k.relFrom, k.relTo, isDelete)
+        if (newRoots != fresh.scanRoots || newExcluded != fresh.excludedDirs) {
             // rewritePathsInJson 契约：全删 → null（列写 null=回退扫根，绝不以 DISABLED 兜底）
-            dao.update(source.copy(scanRoots = newRoots, excludedDirs = newExcluded))
+            dao.update(fresh.copy(scanRoots = newRoots, excludedDirs = newExcluded))
         }
     }
 

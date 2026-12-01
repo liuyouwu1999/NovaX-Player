@@ -73,6 +73,12 @@ import javax.crypto.spec.SecretKeySpec
  * - privacy_rules 迁移/清理回归（既有口径，收口后行为逐行保持）；
  * - 在播键判定纯函数；backfillSize 封装（VM 不算 HMAC，密文行走 hash 键）。
  *
+ * 收藏页与NAS文件管理 T4 销项增补：
+ * - P2-2 回归锚：sources 两列回写按 getById 重读（stale 传参行不整行回写）；
+ * - P2-5：解密好 / encrypt 返 null → 重加密失败按删分支；
+ * - T3-P2-6：isWriteTargetPlaying 精确 + 目录子级判定；
+ * - 在播键反解 playingKeyOfSpecUrl（playUrl 逆形：NAS novax 编码/LOCAL abs/边界不猜）。
+ *
  * 加密环境：Robolectric 无 AndroidKeyStore——注入固定密钥软算法 cipher（可加可解，坏密文
  * 返 null 与生产 fail-closed 语义一致）；backfillSize 用例走 NvFavoriteCipherTestSeam 换入
  * （NvFavoriteDirect.CIPHER 为进程单例，@After 还原防跨类污染，仓内既有姿势）。
@@ -423,7 +429,7 @@ class NvLedgerOpsTest {
         ruleDao.upsert(rule(1L, "/other"))
 
         assertTrue(thumb.isFile)
-        // 调用契约：传当前库内行（SourceDao.update 整行回写；kdoc 注明）
+        // 调用契约：sources 两列回写前按 getById 重读库内行（T3-P2-2，stale 传参行不整行回写）
         NvLedgerOps.purgeKeysForDelete(db, cipher, source, "/media", isDir = true)
 
         // favorites：明文 + 密文（解密前缀匹配）全清
@@ -657,6 +663,94 @@ class NvLedgerOpsTest {
         assertNull("LOCAL 行账本键 sid=null（mediaKeyOf 口径）", local.ledgerSid)
         assertEquals("/storage/emulated/0/Movies/a.mkv", local.ledgerFrom)
         assertEquals("/a.mkv", local.relFrom)
+    }
+
+    // ---- 14.（T4 销项）P2-2：sources 两列回写按 getById 重读，stale 传参行不整行回写 ----
+
+    @Test
+    fun `sources列回写_getById重读_stale传参行不整行回写`() = runBlocking {
+        val sEntity = sourceEntity(SourceType.WEBDAV, 1L).copy(
+            scanRoots = ScanRoots.encode(listOf("/a", "/b")),
+            excludedDirs = ScanRoots.encode(listOf("/b/tmp")),
+        )
+        val sid = db.sourceDao().insert(sEntity)
+        // 传参行落库后被另一链路改写（如向导改昵称+补扫根）——传参行即 stale
+        db.sourceDao().update(sEntity.copy(nickname = "renamed", scanRoots = ScanRoots.encode(listOf("/a", "/b", "/c"))))
+        val stale = sEntity.copy(scanRoots = ScanRoots.encode(listOf("/a", "/b")))
+
+        NvLedgerOps.purgeKeysForDelete(db, cipher, stale, "/b", isDir = true)
+
+        val saved = db.sourceDao().getById(sid)!!
+        assertEquals("库内新增的 /c 扫根必须存活（stale 整行回写会丢它）", listOf("/a", "/c"), ScanRoots.parse(saved.scanRoots))
+        assertEquals("excludedDirs 唯一项被删 → 列写 null（T1 契约）", emptyList<String>(), ScanRoots.parse(saved.excludedDirs))
+        assertEquals("库内行的其他列（昵称）保持最新值", "renamed", saved.nickname)
+
+        // rename 场景同口径：stale 传参行不覆盖库内新扫根
+        NvLedgerOps.migrateKeysForRename(db, cipher, stale, "/c", "/store", isDir = true)
+        assertEquals(listOf("/a", "/store"), ScanRoots.parse(db.sourceDao().getById(sid)!!.scanRoots))
+    }
+
+    // ---- 15.（T4 销项）P2-5：解密好 / encrypt 返 null → 重加密失败按删分支 ----
+
+    @Test
+    fun `密文行解密好但加密返null_重加密失败按删分支`() = runBlocking {
+        val brokenEncrypt = object : NvPrivacyCipher {
+            override fun encrypt(plain: String): String? = null   // Keystore 不可用形态
+            override fun decrypt(cipherText: String): String? = cipher.decrypt(cipherText)
+            override fun hmac(plain: String): String = cipher.hmac(plain)   // 同密钥：hash 键可确证归属
+        }
+        db.favoriteDao().insert(cipherFavorite(1L, "/x/a.mkv"))
+        db.watchHistoryDao().insert(cipherHistory(1L, "/x/a.mkv"))
+
+        NvLedgerOps.migrateKeysForRename(db, brokenEncrypt, sourceEntity(SourceType.WEBDAV, 1L), "/x/a.mkv", "/x/b.mkv", isDir = false)
+
+        assertTrue("favorites 重加密失败行删除（不可迁移的密文行留旧键即幽灵行）", db.favoriteDao().allForKey(1L).isEmpty())
+        assertTrue("history 重加密失败行删除", db.watchHistoryDao().allForKey(1L).isEmpty())
+    }
+
+    // ---- 16.（T4 接线）在播禁写判定：精确 + 目录子级（T3-P2-6） ----
+
+    @Test
+    fun `isWriteTargetPlaying_精确与目录子级判定`() {
+        val playing: Pair<Long?, String> = 5L to "/Movies/a.mkv"
+        assertTrue("文件写目标=在播条目（精确）", NvLedgerOps.isWriteTargetPlaying(playing, 5L, "/Movies/a.mkv", isDir = false))
+        assertTrue("目录写目标含在播子级（前缀覆盖）", NvLedgerOps.isWriteTargetPlaying(playing, 5L, "/Movies", isDir = true))
+        assertTrue("目录条目路径带尾斜杠形态同判定", NvLedgerOps.isWriteTargetPlaying(playing, 5L, "/Movies/", isDir = true))
+        assertTrue("目录自身在播（精确）", NvLedgerOps.isWriteTargetPlaying(5L to "/Movies", 5L, "/Movies/", isDir = true))
+        assertFalse("无关目录不拦", NvLedgerOps.isWriteTargetPlaying(playing, 5L, "/Other", isDir = true))
+        assertFalse("他源不拦", NvLedgerOps.isWriteTargetPlaying(playing, 6L, "/Movies", isDir = true))
+        assertFalse("无在播恒不拦", NvLedgerOps.isWriteTargetPlaying(null, 5L, "/Movies", isDir = true))
+        assertFalse("文件目标不叠子级判定（文件无子级）", NvLedgerOps.isWriteTargetPlaying(playing, 5L, "/Movies", isDir = false))
+        val local: Pair<Long?, String> = null to "/storage/emulated/0/Movies/a.mkv"
+        assertTrue("LOCAL 目录子级", NvLedgerOps.isWriteTargetPlaying(local, null, "/storage/emulated/0/Movies", isDir = true))
+        assertFalse("LOCAL 无关目录", NvLedgerOps.isWriteTargetPlaying(local, null, "/storage/emulated/0/Photos", isDir = true))
+    }
+
+    // ---- 17.（T4 接线）在播键反解（PlaybackService spec → 账本键，playUrl 逆形） ----
+
+    @Test
+    fun `playingKeyOfSpecUrl_NAS与LOCAL反解与边界`() {
+        val nas = sourceEntity(SourceType.WEBDAV, 5L)
+        val novaxUrl = "novax://5" + Uri.encode(NvPaths.normalize("/Movies/a b.mkv"), "/")
+        val key = NvLedgerOps.playingKeyOfSpecUrl(novaxUrl, nas)!!
+        assertEquals(5L, key.first)
+        assertEquals("novax 剥前缀 + decode 还原（空格）", "/Movies/a b.mkv", key.second)
+        // 中文路径 round trip
+        val cnUrl = "novax://5" + Uri.encode(NvPaths.normalize("/剧集/x.mkv"), "/")
+        assertEquals("/剧集/x.mkv", NvLedgerOps.playingKeyOfSpecUrl(cnUrl, nas)!!.second)
+        // LOCAL：videoUrl 即绝对路径原串
+        val local = sourceEntity(SourceType.LOCAL, 2L, shareOrPath = "/storage/emulated/0/Movies")
+        val absUrl = NvLedgerOps.localAbsOf("/storage/emulated/0/Movies", "/a.mkv")
+        val localKey = NvLedgerOps.playingKeyOfSpecUrl(absUrl, local)!!
+        assertNull("LOCAL 账本键 sid=null", localKey.first)
+        assertEquals(absUrl, localKey.second)
+        // 边界：源 id 不咬前缀（"novax://5" 不吃 "novax://55/x"）
+        assertNull(NvLedgerOps.playingKeyOfSpecUrl("novax://55/x.mkv", nas))
+        // 边界：非路径后缀不猜（"novax://5external"）
+        assertNull(NvLedgerOps.playingKeyOfSpecUrl("novax://5external", nas))
+        // 边界：外部 URL / 其他 scheme 与 null 源
+        assertNull(NvLedgerOps.playingKeyOfSpecUrl("https://example.com/v.mp4", nas))
+        assertNull(NvLedgerOps.playingKeyOfSpecUrl(novaxUrl, null))
     }
 
     @Test

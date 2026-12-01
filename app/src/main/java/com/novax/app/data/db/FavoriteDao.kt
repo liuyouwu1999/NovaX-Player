@@ -56,6 +56,23 @@ interface FavoriteDao {
     @Query("UPDATE favorites SET sizeBytes = :sizeBytes WHERE sourceId IS :sourceId AND path = :path")
     suspend fun updateSizeBytes(sourceId: Long?, path: String, sizeBytes: Long?)
 
+    /**
+     * sizeBytes 懒回填（收藏页与NAS文件管理 T4 懒治理）：同 [updateSizeBytes] 但只填
+     * **缺值行**（sizeBytes IS NULL）——调用方按列表行盲调（VM 不知道哪行缺值），已有
+     * 大小的行不被覆盖（收藏时的快照优先）；0 是合法已知值，同样被 IS NULL 守住不覆盖。
+     */
+    @Query("UPDATE favorites SET sizeBytes = :sizeBytes WHERE sourceId IS :sourceId AND path = :path AND sizeBytes IS NULL")
+    suspend fun updateSizeBytesIfNull(sourceId: Long?, path: String, sizeBytes: Long)
+
+    /**
+     * 存量误标目录收藏懒治理（收藏页与NAS文件管理 T4，设计 §5.4）：批量 kind 改写——
+     * 文件页列目录时对收藏命中的目录条目把 kind 改写为 FOLDER（旧版长按目录收藏落库
+     * kind=MOVIE 的存量行浏览到即自愈）。按 (sourceId, path IN) 存储键批量改写；密文行
+     * （存储键=HMAC hash）由 NvFavoriteDirect 内部算 hash 后调用本方法第二遍，VM 不持密钥。
+     */
+    @Query("UPDATE favorites SET kind = :kind WHERE sourceId IS :sourceId AND path IN (:paths)")
+    suspend fun updateKindForPaths(sourceId: Long?, paths: List<String>, kind: String)
+
     @Query("DELETE FROM favorites WHERE sourceId IS :sourceId AND path = :path")
     suspend fun deleteByKey(sourceId: Long?, path: String)
 

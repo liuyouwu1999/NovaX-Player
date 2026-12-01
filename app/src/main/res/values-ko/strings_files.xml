@@ -299,4 +299,23 @@
 
     <!-- 2026-11-01 기구 정비 §2.2-4: 소스 카드 평문 비밀번호 가시성 배지 -->
     <string name="files_src_pwd_plain_badge">비밀번호 미암호화</string>
+
+    <!-- 2026-11-30 즐겨찾기 및 NAS 파일 관리 T4: 파일 쓰기 작업(이름 바꾸기/삭제/이동/새 폴더) 오류 분류와 재생 중 쓰기 금지 -->
+    <string name="files_write_err_permission">권한 거부됨: 서버가 이 작업을 거부했습니다</string>
+    <string name="files_write_err_name_exists">같은 이름의 항목이 이미 있습니다</string>
+    <string name="files_write_err_generic">작업에 실패했습니다. 다시 시도해 주세요</string>
+    <string name="files_write_err_playing">해당 항목이 재생 중입니다. 이름 변경이나 삭제 전에 재생을 먼저 중지해 주세요</string>
+
+    <!-- 일괄 삭제/이동 요약(항목별 실행, 개별 실패 시에도 계속 진행) -->
+    <plurals name="files_batch_deleted">
+        <item quantity="other">%1$d개 항목을 삭제했습니다</item>
+    </plurals>
+    <string name="files_batch_delete_summary">%1$d개 항목 삭제 · %2$d개 실패</string>
+    <plurals name="files_batch_moved">
+        <item quantity="other">%1$d개 항목을 이동했습니다</item>
+    </plurals>
+    <string name="files_batch_move_summary">%1$d개 항목 이동 · %2$d개 실패</string>
+    <plurals name="files_move_failed_count">
+        <item quantity="other">%1$d개 항목 이동 실패</item>
+    </plurals>
 </resources>

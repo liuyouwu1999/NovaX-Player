@@ -299,4 +299,23 @@
 
     <!-- 2026-11-01 机构整改 §2.2-4：源卡口令明文形态可见性角标 -->
     <string name="files_src_pwd_plain_badge">口令未加密</string>
+
+    <!-- 2026-11-30 收藏页与NAS文件管理 T4：文件写操作（重命名/删除/移动/新建文件夹）错误分类与在播禁写 -->
+    <string name="files_write_err_permission">权限被拒绝：服务器拒绝了该操作</string>
+    <string name="files_write_err_name_exists">同名条目已存在</string>
+    <string name="files_write_err_generic">操作失败，请重试</string>
+    <string name="files_write_err_playing">该条目正在播放，请先停止播放再改名或删除</string>
+
+    <!-- 批量删除/移动汇总（逐项执行、单项失败不中止） -->
+    <plurals name="files_batch_deleted">
+        <item quantity="other">已删除 %1$d 项</item>
+    </plurals>
+    <string name="files_batch_delete_summary">已删除 %1$d 项 · %2$d 项失败</string>
+    <plurals name="files_batch_moved">
+        <item quantity="other">已移动 %1$d 项</item>
+    </plurals>
+    <string name="files_batch_move_summary">已移动 %1$d 项 · %2$d 项失败</string>
+    <plurals name="files_move_failed_count">
+        <item quantity="other">%1$d 项移动失败</item>
+    </plurals>
 </resources>
