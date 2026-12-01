@@ -611,50 +611,14 @@ class FilesViewModel(
     }
 
     /**
-     * LOCAL 源长按「重命名」：java.io.File 重命名（含同名防覆盖 BUG-C-R6-01）成功后账本
-     * **升级迁移**（收藏页与NAS文件管理 T4，T3-P1-1 交接红线销点）：原「级联清理」语义废除
-     * （迁移与清除不可共存——迁移后再清除=迁移白做；旧表述「零变化」已失效，本地改名不再
-     * 丢继续观看/收藏，NAS 与 LOCAL 同待遇）：
-     * - Room 四表（favorites/watch_history/media_items/privacy_rules）+ sources 两 JSON 列
-     *   → [NvLedgerOps.migrateKeysForRename]（目录改名内含隐私规则前缀迁移，单事务）；
-     * - DataStore 两持有点（软解路由键/files_last_dir）→ [NvLedgerOps.migratePathKeysForRename]，
-     *   **置于 Room 事务外**（与 Room 无跨存储事务，事务内禁 DataStore IO）。
+     * LOCAL 源长按「重命名」→ 统一写入口 [renameEntry]（收藏页与NAS文件管理 T4；复审 P1-2
+     * 销点）：旧实现是裸 File.renameTo 直连，绕过单飞忙态与在播禁写守卫——现委托收口，
+     * 与 NAS 同一条链路（repo 门面 LOCAL 分支仍含 dst.exists() 同名拒绝 BUG-C-R6-01、
+     * 同款键推导与错误分类）。账本**升级迁移**（T3-P1-1）：原「级联清理」语义废除，本地
+     * 改名不再丢继续观看/收藏（详见 [ledgerMigrateAfterRename]）。
+     * 签名保留兼容既有 FileBrowser 调用点（T5 切换入口后本函数可逐步退役）。
      */
-    fun renameLocalFile(sourceId: Long, entry: NvFileEntry, newName: String) {
-        viewModelScope.launch {
-            val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                runCatching {
-                    val src = _sources.value.firstOrNull { it.id == sourceId } ?: return@withContext false
-                    val abs = File(NvPlaybackLauncher.localPath(src.entity.shareOrPath, entry.path))
-                    val dst = File(abs.parentFile, newName)
-                    // BUG-C-R6-01（P0）：rename(2) 对已存在同名目标原子替换并返回 true——
-                    // 静默覆盖丢文件，必须先做存在性检查拒绝
-                    if (dst.exists()) return@runCatching false
-                    val moved = abs.renameTo(dst)
-                    if (moved) {
-                        val toRel = renamedRelPathOf(entry, newName)
-                        // 账本迁移（T3-P1-1）：Room 事务在 migrateKeysForRename 内部；DataStore
-                        // 持有点在事务外。迁移失败不回滚文件操作（下次扫描自愈），W 级留痕
-                        runCatching {
-                            NvLedgerOps.migrateKeysForRename(db, ledgerCipher, src.entity, entry.path, toRel, entry.isDir)
-                            NvLedgerOps.migratePathKeysForRename(src.entity, entry.path, toRel, entry.isDir, appContext.playerPrefsStore, appContext.novaxUiPrefs)
-                        }.onFailure { t ->
-                            Log.w(TAG, "ledger migrate after local rename failed: " + t.javaClass.simpleName)
-                        }
-                    }
-                    moved
-                }.getOrDefault(false)
-            }
-            if (!ok) {
-                android.widget.Toast.makeText(
-                    appContext,
-                    appContext.getString(R.string.files_rename_failed_toast),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            }
-            retryListing()
-        }
-    }
+    fun renameLocalFile(sourceId: Long, entry: NvFileEntry, newName: String) = renameEntry(sourceId, entry, newName)
 
     /**
      * LOCAL 源长按「删除」→ 泛化单条目删除（收藏页与NAS文件管理 T4）：签名保留兼容既有
@@ -710,11 +674,18 @@ class FilesViewModel(
      * 下次扫描自愈），W 级留痕。
      */
     private suspend fun ledgerMigrateAfterRename(source: SourceEntity, fromRel: String, toRel: String, isDir: Boolean) {
+        // 两存储两步分捕（复审 P3-1）：Room 迁移失败不连带跳过 DataStore 持有点；取消透传
         runCatching {
             NvLedgerOps.migrateKeysForRename(db, ledgerCipher, source, fromRel, toRel, isDir)
+        }.onFailure { t ->
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            Log.w(TAG, "ledger migrate (room) after rename failed: " + t.javaClass.simpleName)
+        }
+        runCatching {
             NvLedgerOps.migratePathKeysForRename(source, fromRel, toRel, isDir, appContext.playerPrefsStore, appContext.novaxUiPrefs)
         }.onFailure { t ->
-            Log.w(TAG, "ledger migrate after rename failed: " + t.javaClass.simpleName)
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            Log.w(TAG, "ledger migrate (datastore) after rename failed: " + t.javaClass.simpleName)
         }
     }
 
@@ -727,11 +698,18 @@ class FilesViewModel(
      * PRAGMA 跳线程，T3 kdoc 口径）。
      */
     private suspend fun ledgerPurgeAfterDelete(source: SourceEntity, relPath: String, isDir: Boolean) {
+        // 两步分捕（复审 P3-1）：软解键清理不因 Room 清理失败被连带跳过；取消透传
         runCatching {
             NvLedgerOps.purgeKeysForDelete(db, ledgerCipher, source, relPath, isDir)
+        }.onFailure { t ->
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            Log.w(TAG, "ledger purge (room) after delete failed: " + t.javaClass.simpleName)
+        }
+        runCatching {
             NvLedgerOps.purgePathKeysForDelete(source, relPath, isDir, appContext.playerPrefsStore)
         }.onFailure { t ->
-            Log.w(TAG, "ledger purge after delete failed: " + t.javaClass.simpleName)
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            Log.w(TAG, "ledger purge (datastore) after delete failed: " + t.javaClass.simpleName)
         }
     }
 
@@ -2035,7 +2013,11 @@ class FilesViewModel(
             val isFileHit = !e.isDir && key in favKeys
             if (!isDirHit && !isFileHit) return@forEach
             if (!governedFavPaths.add(memoKey)) return@forEach   // 本会话已治理
-            if (isDirHit) dirPaths += key.second else sizeBackfills += key.second to e.size
+            if (isDirHit) dirPaths += key.second
+            // WebDAV 未知大小哨兵 -1（WebDavClient 缺 getcontentlength）不可作快照入库——
+            // 负值写入会被 IS NULL 守卫「锁死」成已知值，收藏页 stat 兜底/封面链随之失真
+            // （复审 P2-1）。0 是合法已知值（空文件）照记。
+            else if (e.size >= 0L) sizeBackfills += key.second to e.size
         }
         if (dirPaths.isEmpty() && sizeBackfills.isEmpty()) return
         viewModelScope.launch {

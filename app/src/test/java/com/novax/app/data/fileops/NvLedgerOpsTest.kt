@@ -753,6 +753,22 @@ class NvLedgerOpsTest {
         assertNull(NvLedgerOps.playingKeyOfSpecUrl(novaxUrl, null))
     }
 
+    /**
+     * T4 复审 P1-1 锚：生产 LOCAL 播放的实际形态是 `novaxSource=null` + 裸绝对路径
+     * （PlayerActivity 非 novax 分支）——该形态必须反解出本地账本键 (null, abs)，
+     * 否则 LOCAL 在播禁写整体失效。显式 LOCAL 实体替身不得再作为唯一覆盖。
+     */
+    @Test
+    fun `playingKeyOfSpecUrl_source为null的绝对路径_反解LOCAL账本键`() {
+        val abs = "/storage/emulated/0/Movies/a.mkv"
+        val key = NvLedgerOps.playingKeyOfSpecUrl(abs, null)!!
+        assertNull("LOCAL 账本键 sid=null", key.first)
+        assertEquals(abs, key.second)
+        // null 源的非路径串仍不猜（外部 URL 不冒充本地路径）
+        assertNull(NvLedgerOps.playingKeyOfSpecUrl("https://example.com/v.mp4", null))
+        assertNull(NvLedgerOps.playingKeyOfSpecUrl("novax://5/x", null))
+    }
+
     @Test
     fun `localAbsOf与_NvPlaybackLauncher_localPath_互锚`() {
         for (root in listOf("/storage/emulated/0/Movies/", "/storage/emulated/0/Movies", "E:\\Movies")) {

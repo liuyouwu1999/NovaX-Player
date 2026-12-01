@@ -227,13 +227,8 @@ class NvSourceRepository(
             SourceType.WEBDAV -> webdav.rename(source, fromPath, toPath)
             SourceType.LOCAL -> renameLocal(source, fromPath, toPath)
             SourceType.SFTP -> {
-                if (sftp.targetExists(source, toPath)) {
-                    Result.failure(
-                        com.novax.app.data.fileops.NvNameCollisionException("SFTP rename target exists"),
-                    )
-                } else {
-                    sftp.rename(source, fromPath, toPath)
-                }
+                sftpRenameCollision(sftp.targetExists(source, toPath))
+                    ?: sftp.rename(source, fromPath, toPath)
             }
             // Jellyfin 不做文件管理（设计 §2 非目标；UI 隐藏写项，此处防御性拒绝）
             SourceType.JELLYFIN -> Result.failure(writeUnsupported(source))
@@ -243,7 +238,9 @@ class NvSourceRepository(
     suspend fun delete(source: SourceEntity, path: String, isDir: Boolean): Result<Unit> =
         when (source.type) {
             SourceType.SMB -> smb.delete(source, path, isDir)
-            SourceType.WEBDAV -> webdav.delete(source, path)
+            // WebDAV DELETE 按尾斜杠判集合（RFC 4918 集合 URL 惯例）：非列表来源的目录条目
+            // 可能不带尾斜杠（复审 P3-4），此处用 isDir 强制 asDirectory 收口，不依赖调用方形态
+            SourceType.WEBDAV -> webdav.delete(source, if (isDir) NvPaths.asDirectory(path) else path)
             SourceType.LOCAL -> deleteLocal(source, path, isDir)
             SourceType.SFTP -> sftp.delete(source, path, isDir)
             SourceType.JELLYFIN -> Result.failure(writeUnsupported(source))
@@ -275,6 +272,18 @@ class NvSourceRepository(
 
     private fun writeUnsupported(source: SourceEntity): IOException =
         IOException("write operations not supported for source type ${source.type}")
+
+    /**
+     * SFTP 预检命中短路（收藏页与NAS文件管理 T4 复审 P2-2 锚点形态）：目标已存在 →
+     * 同名失败结果；未命中 → null 表示继续走裸 rename（服务器端硬保障拒覆盖）。
+     * 抽成 internal 纯函数供 JVM 直测（SftpClient 为 final 类，无 fake 注入面）。
+     */
+    internal fun sftpRenameCollision(targetExists: Boolean): Result<Unit>? =
+        if (targetExists) {
+            Result.failure(com.novax.app.data.fileops.NvNameCollisionException("SFTP rename target exists"))
+        } else {
+            null
+        }
 
     // ---------- 写操作：LOCAL 分支（java.io.File 真实语义，JVM 可全测） ----------
 

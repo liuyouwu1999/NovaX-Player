@@ -131,6 +131,20 @@ class NvSourceRepositoryFileOpsTest {
         assertFalse(NvWriteErrors.hasNameCollision(result.exceptionOrNull()!!))
     }
 
+    // ---------- SFTP 预检命中短路（T4 复审 P2-2 锚：SftpClient final 无 fake 面，分支抽纯函数锚定） ----------
+
+    @Test
+    fun sftpPrecheck_targetExists_returnsCollisionFailure() {
+        val r = repo.sftpRenameCollision(targetExists = true)!!
+        assertTrue("命中必须短路为失败结果", r.isFailure)
+        assertTrue("同名标记随结果携带（VM 直映同名文案）", NvWriteErrors.hasNameCollision(r.exceptionOrNull()!!))
+    }
+
+    @Test
+    fun sftpPrecheck_targetAbsent_null_continuesToBareRename() {
+        assertEquals("未命中放行走裸 rename（服务器端硬保障拒覆盖）", null, repo.sftpRenameCollision(targetExists = false))
+    }
+
     // ---------- move（语义糖：目标推导 + 防环 + rename） ----------
 
     @Test

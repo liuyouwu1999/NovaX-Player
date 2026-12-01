@@ -393,4 +393,47 @@ class FilesViewModelWriteOpsTest {
 
         assertFalse("非空目录递归删除（设计 §5.3 统一口径）", series.exists())
     }
+
+    // ---- 7. 旧入口收口（T4 复审 P1-2：renameLocalFile 必须走统一写链路，不得绕过守卫） ----
+
+    @Test
+    fun renameLocalFile_在播条目_拒绝改名() = runBlocking {
+        val f = newFile("p.dat")
+        playingKey.set(null to absOf("/p.dat"))
+
+        vm.renameLocalFile(sid, entry("/p.dat", isDir = false), "q.dat")
+        awaitWriteIdle()
+
+        assertTrue("在播文件必须保留原名（renameLocalFile 已委托 renameEntry）", f.isFile)
+        assertFalse("不得产生改名结果", File(root, "q.dat").exists())
+    }
+
+    // ---- 8. moveSelected 逐项防环（复审 P2-2：目标在来源子树内按项计入失败） ----
+
+    @Test
+    fun moveSelected_目标在来源子树内_逐项失败不触碰文件() = runBlocking {
+        val dir = tmp.newFolder("local_root", "mvdir")
+        File(dir, "x.dat").writeBytes(ByteArray(10))
+        tmp.newFolder("local_root", "mvdir", "sub")
+        playingKey.set(null)
+
+        vm.moveSelected(sid, listOf(entry("/mvdir/", isDir = true)), "/mvdir/sub")
+        awaitWriteIdle()
+
+        assertTrue("防环拒绝：目录原位置保留", dir.isDirectory)
+        assertTrue("防环拒绝：内容不受扰动", File(dir, "x.dat").isFile)
+        assertFalse("不得产生自吞目录", File(dir, "sub/mvdir").exists())
+    }
+
+    // ---- 9. mkdir 入口（新建文件夹） ----
+
+    @Test
+    fun mkdir_新建目录_落盘() = runBlocking {
+        playingKey.set(null)
+
+        vm.mkdir(sid, "/newdir")
+        awaitWriteIdle()
+
+        assertTrue("mkdir 经门面 LOCAL 分支落盘", File(root, "newdir").isDirectory)
+    }
 }

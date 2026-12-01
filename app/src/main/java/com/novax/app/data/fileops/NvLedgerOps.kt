@@ -131,16 +131,26 @@ object NvLedgerOps {
     // ---------- 在播键反解（PlaybackService → 账本键，T4 注入 NvPlayingKeySource 用） ----------
 
     /**
-     * 默认在播键源取值：从 PlaybackService.activeSpec() 反解当前在播条目的账本键
+     * 默认在播键源取值：从 PlaybackService.activeSpec() 取当前在播条目的**账本键**
      * （服务未运行 / 无会话规格 → null = 不拦截，保守缺省）。
+     *
+     * 首选 `spec.history`（[com.novax.app.player.NvHistoryWriter.Snapshot]）：它按
+     * mediaKeyOf 口径自带来精确键——LOCAL=(null, 绝对路径)、NAS=(sid, 源内相对路径)，
+     * 起播与通知栏切集都会重建。**不可只靠 videoUrl 反解**（T4 复审 P1-1）：LOCAL 播放走
+     * 非 novax 分支，`novaxSource=null` 而 videoUrl 为裸绝对路径——旧反解遇 null 源直接
+     * 返回 null，导致 LOCAL 在播禁写整体失效。history 缺失/空路径时才回落 URL 反解
+     * （NAS 形态仍可由 novax:// 键还原）。
      */
     fun playingKeyFromActiveSpec(): Pair<Long?, String>? {
         val spec = PlaybackService.activeSpec() ?: return null
+        val h = spec.history
+        if (h.path.isNotBlank()) return h.sourceId to h.path
         return playingKeyOfSpecUrl(spec.videoUrl, spec.novaxSource)
     }
 
     /**
-     * 会话规格 → 账本键反解（playUrl 构造的逆形，纯函数可测）：
+     * 会话规格 → 账本键反解（playUrl 构造的逆形，纯函数可测；history 回落路径）：
+     * - source 为 null（LOCAL 播放的实际形态）且 videoUrl 为绝对路径 → (null, url) 本地账本键；
      * - LOCAL 源：videoUrl 即绝对路径原串（NvPlaybackLauncher.localPath 口径）→ (null, url)；
      * - 其余源（novax 逻辑键）：`novax://<id>` + Uri.encode(normalize(path), "/") → 剥前缀 +
      *   Uri.decode 还原 (sourceId, 源内路径)；前缀不符 / id 段边界不咬（"novax://5" 不吃
@@ -149,7 +159,10 @@ object NvLedgerOps {
      * 与其他源目标比较，sid 不同恒不命中）。
      */
     internal fun playingKeyOfSpecUrl(videoUrl: String, source: SourceEntity?): Pair<Long?, String>? {
-        source ?: return null
+        if (source == null) {
+            // LOCAL 播放形态：novaxSource=null + 裸绝对路径（T4 复审 P1-1 的直证形态）
+            return if (videoUrl.startsWith("/")) null to videoUrl else null
+        }
         if (source.type == SourceType.LOCAL) return null to videoUrl
         val prefix = "novax://" + source.id
         if (!videoUrl.startsWith(prefix)) return null

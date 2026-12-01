@@ -120,10 +120,12 @@ object NvFavoriteDirect {
     suspend fun rekindFoldersBatch(db: MediaDb, sourceId: Long?, dirPaths: List<String>) {
         if (dirPaths.isEmpty()) return
         try {
+            // Keystore HMAC 逐目录计算在事务外先做（复审 P3-3：目录多时事务线程被拖长）
+            val hashed = dirPaths.map { CIPHER.hmac(it) }
             db.withTransaction {
                 val dao = db.favoriteDao()
-                dao.updateKindForPaths(sourceId, dirPaths, FavoriteEntity.KIND_FOLDER)                  // 明文行
-                dao.updateKindForPaths(sourceId, dirPaths.map { CIPHER.hmac(it) }, FavoriteEntity.KIND_FOLDER)   // 密文行（hash 键）
+                dao.updateKindForPaths(sourceId, dirPaths, FavoriteEntity.KIND_FOLDER)     // 明文行
+                dao.updateKindForPaths(sourceId, hashed, FavoriteEntity.KIND_FOLDER)       // 密文行（hash 键）
             }
         } catch (t: Throwable) {
             Log.w(TAG, "NvPrivacy favorite rekindFolders fail: ${t.javaClass.simpleName}")
