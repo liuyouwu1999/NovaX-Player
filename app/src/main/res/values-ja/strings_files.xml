@@ -112,7 +112,6 @@
     <string name="files_delete_single_msg">このファイルをローカルストレージから削除します。元に戻せません</string>
     <string name="files_rename">名前を変更</string>
     <string name="files_new_name">新しいファイル名</string>
-    <string name="files_rename_failed_toast">名前変更に失敗：同じ名前が既に存在します</string>
     <string name="files_delete_failed_toast">削除に失敗しました</string>
     <string name="files_multi_select">複数選択</string>
     <string name="files_show_info">情報を表示</string>

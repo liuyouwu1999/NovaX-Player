@@ -112,7 +112,6 @@
     <string name="files_delete_single_msg">将从本地存储中删除该文件，不可恢复</string>
     <string name="files_rename">重命名</string>
     <string name="files_new_name">新文件名</string>
-    <string name="files_rename_failed_toast">重命名失败：目标已存在</string>
     <string name="files_delete_failed_toast">删除失败</string>
     <string name="files_multi_select">多选</string>
     <string name="files_show_info">显示信息</string>
