@@ -37,7 +37,9 @@ import java.io.File
 import java.security.MessageDigest
 
 /** 收尾排空 DataStore 在途写入的等待上限（见 tearDown） */
-private const val DRAIN_TIMEOUT_MILLIS = 3_000L
+// 15s（原 3s）：CI 单核 runner 上 DataStore 排空实测超窗（v1.0.0.26 tag CI 连红两轮）；
+// 本门限只防无限挂起，非性能 SLA，放宽不弱化任何断言
+private const val DRAIN_TIMEOUT_MILLIS = 15_000L
 
 /**
  * 审计 E3（spec C-2）：更新器「下载→校验→安装」状态机测试——019/020 三次热修的震中。
@@ -173,7 +175,8 @@ class UpdateViewModelStateMachineTest {
     /** IO 线程竞态兜底：轮询等状态转移 */
     private fun awaitState(
         vm: UpdateViewModel,
-        timeoutMs: Long = 10000,
+        // 30s（原 10s）：CI 单核 runner 上级联状态机推进实测超窗（同上）；轮询断言本身不变
+        timeoutMs: Long = 30_000,
         pred: (UpdateUiState) -> Boolean,
     ): UpdateUiState {
         val deadline = System.currentTimeMillis() + timeoutMs
