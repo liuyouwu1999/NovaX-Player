@@ -15,6 +15,11 @@ val keystoreProps = Properties().apply {
 
 // ---- 发版参数（E4-4）：发布新版本时只改前两个值。versionCode = 日期×100 + 同日序号×10 + ABI偏移 ----
 // 同日第 n 版（n=0 为当日首版，最多 10 版/日）；ABI 偏移 arm64-v8a=1 / armeabi-v7a=2 / x86_64=3。
+// v1.0.0.26=202612020x（收藏页与 NAS 文件管理：SMB/WebDAV/SFTP 源重命名/删除/移动/新建文件夹，
+// 乐观权限+同名拒绝+账本迁移（收藏/继续观看/隐私锁/扫描根随文件走）；独立收藏页（搜索/排序/
+// 文件夹收藏/封面三级链）+首页收藏卡分流与「查看全部」；废除死收藏静默删除；本地文件改名升级
+// 为账本迁移。SDD 八任务全复审+发布终审 GO+模拟器冒烟 13 项（抓出并修复移动按钮被底栏胶囊
+// 遮挡 P1）+vivo 真机验收）。
 // 方案数学性质由 ReleaseVersionSchemeTest 锁定（跨日严格单调、2147 年内不溢出）。
 // 注意：AGP 9 新 Variant API 已无 per-output 重命名能力（javap 实证），产物名维持 AGP 默认，
 // 对外分发命名在归档时手工完成（docs/RELEASE.md §3）。
@@ -46,8 +51,8 @@ val keystoreProps = Properties().apply {
 // 整体路由兜底页+起播看门狗）；
 // v1.0.0.13=202611011x（AVI 误嗅劫持+视频轨缺失自动转软解+切集路由回主播放器）；
 // v1.0.0.12=202611010x（长按倍速黑闪修复）。
-val nvVersionName = "1.0.0.25"
-val nvReleaseDate = 20261130
+val nvVersionName = "1.0.0.26"
+val nvReleaseDate = 20261202
 val nvReleaseIndex = 0
 val nvVersionBase: Int = run {
     // T11 评审移交：双守卫 + long 运算。Int 直乘在日期误改（多打一位/改超 21474836 年）时
