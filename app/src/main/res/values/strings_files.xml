@@ -93,8 +93,6 @@
     <string name="files_remove_favorite">Remove from favorites</string>
     <string name="files_exclude_from_library">Exclude from media library</string>
     <string name="files_exclude_pick_dirs_first">Select the folders to exclude first</string>
-    <string name="files_nas_delete_unsupported">Deleting NAS sources will be supported in a later version</string>
-    <string name="files_delete_pick_files_first">Select the files to delete first</string>
     <string name="files_open_with">Open with another app</string>
     <string name="files_open_with_single_only">Only a single local non-video file is supported</string>
     <string name="files_deselect_all">Deselect all</string>
@@ -109,9 +107,9 @@
         <item quantity="one">Delete %1$d file?</item>
         <item quantity="other">Delete %1$d files?</item>
     </plurals>
-    <string name="files_delete_selection_msg">The selected files will be deleted from local storage. This can\'t be undone</string>
+    <string name="files_delete_selection_msg">The selected items will be permanently deleted. Folders and their entire contents will be removed. This can\'t be undone</string>
     <string name="files_delete_file_confirm">Delete file \"%1$s\"?</string>
-    <string name="files_delete_single_msg">The file will be deleted from local storage. This can\'t be undone</string>
+    <string name="files_delete_single_msg">The file will be permanently deleted. This can\'t be undone</string>
     <string name="files_rename">Rename</string>
     <string name="files_new_name">New name</string>
     <string name="files_delete_failed_toast">Delete failed</string>
@@ -326,4 +324,30 @@
         <item quantity="one">Failed to move %1$d item</item>
         <item quantity="other">Failed to move %1$d items</item>
     </plurals>
+
+    <!-- 2026-11-30 收藏页与NAS文件管理 T5：文件页写操作 UI（长按菜单/多选栏/新建文件夹/目录选择器） -->
+    <string name="files_move_to">Move to…</string>
+    <string name="files_move_here">Move here</string>
+    <string name="files_new_folder">New folder</string>
+    <string name="files_folder_name">Folder name</string>
+    <string name="files_create">Create</string>
+    <string name="files_move_into_self">Can\'t move an item into itself or its subfolder</string>
+    <string name="files_move_cross_share">Items can only be moved within the same SMB share</string>
+    <string name="files_move_no_subdirs">No subfolders here</string>
+    <string name="files_move_no_subdirs_hint">Files can\'t be used as a destination</string>
+    <string name="files_delete_dir_confirm">Delete folder \"%1$s\"?</string>
+    <string name="files_delete_dir_msg">The folder and all of its contents will be permanently deleted. This can\'t be undone</string>
+    <plurals name="files_delete_n_dirs_confirm">
+        <item quantity="one">Delete %1$d folder?</item>
+        <item quantity="other">Delete %1$d folders?</item>
+    </plurals>
+    <plurals name="files_delete_count_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="files_delete_count_dirs">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <string name="files_delete_n_mixed">Delete %1$s and %2$s?</string>
 </resources>

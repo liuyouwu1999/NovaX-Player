@@ -92,8 +92,6 @@
     <string name="files_remove_favorite">取消收藏</string>
     <string name="files_exclude_from_library">排除出媒體庫</string>
     <string name="files_exclude_pick_dirs_first">請先勾選要排除的資料夾</string>
-    <string name="files_nas_delete_unsupported">NAS 源刪除將在後續版本支援</string>
-    <string name="files_delete_pick_files_first">請先勾選要刪除的檔案</string>
     <string name="files_open_with">其他應用開啟</string>
     <string name="files_open_with_single_only">僅支援單個本地非影片檔案</string>
     <string name="files_deselect_all">全不選</string>
@@ -107,9 +105,9 @@
     <plurals name="files_delete_n_confirm">
         <item quantity="other">刪除 %1$d 個檔案？</item>
     </plurals>
-    <string name="files_delete_selection_msg">將從本地存儲中刪除所選檔案，不可恢復</string>
+    <string name="files_delete_selection_msg">將永久刪除所選項目，資料夾及其全部內容一併刪除，不可恢復</string>
     <string name="files_delete_file_confirm">刪除檔案 \"%1$s\"？</string>
-    <string name="files_delete_single_msg">將從本地存儲中刪除該檔案，不可恢復</string>
+    <string name="files_delete_single_msg">將永久刪除該檔案，不可恢復</string>
     <string name="files_rename">重命名</string>
     <string name="files_new_name">新檔名</string>
     <string name="files_delete_failed_toast">刪除失敗</string>
@@ -317,4 +315,27 @@
     <plurals name="files_move_failed_count">
         <item quantity="other">%1$d 項移動失敗</item>
     </plurals>
+
+    <!-- 2026-11-30 收藏頁與NAS檔案管理 T5：檔案頁寫操作 UI（長按選單/多選列/新增資料夾/目錄選擇器） -->
+    <string name="files_move_to">移動到…</string>
+    <string name="files_move_here">移到這裡</string>
+    <string name="files_new_folder">新增資料夾</string>
+    <string name="files_folder_name">資料夾名稱</string>
+    <string name="files_create">建立</string>
+    <string name="files_move_into_self">不能移動到自身或自身的子資料夾</string>
+    <string name="files_move_cross_share">只能在同一個 SMB 分享內移動</string>
+    <string name="files_move_no_subdirs">這裡沒有子資料夾</string>
+    <string name="files_move_no_subdirs_hint">檔案不能作為移動目標</string>
+    <string name="files_delete_dir_confirm">刪除資料夾 \"%1$s\"？</string>
+    <string name="files_delete_dir_msg">將刪除該資料夾及其全部內容，不可恢復</string>
+    <plurals name="files_delete_n_dirs_confirm">
+        <item quantity="other">刪除 %1$d 個資料夾？</item>
+    </plurals>
+    <plurals name="files_delete_count_files">
+        <item quantity="other">%1$d 個檔案</item>
+    </plurals>
+    <plurals name="files_delete_count_dirs">
+        <item quantity="other">%1$d 個資料夾</item>
+    </plurals>
+    <string name="files_delete_n_mixed">刪除 %1$s 和 %2$s？</string>
 </resources>

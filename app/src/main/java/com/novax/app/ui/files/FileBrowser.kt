@@ -54,6 +54,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -185,6 +186,8 @@ internal fun FileBrowserScreen(
     val historyByKey by vm.historyByKey.collectAsState()
     val sortMode by vm.sortMode.collectAsState()
     val dirsFirst by vm.dirsFirst.collectAsState()
+    // 收藏页与NAS文件管理 T5：「移动到…」目录选择器独立状态（null = 关闭）
+    val movePicker by vm.movePicker.collectAsState()
     // 排除目录横幅数据源：Room sources Flow，dao.update 后自动刷新
     val sourcesForExclusion by vm.sources.collectAsState()
     var actionEntry by remember(state.sourceId) { mutableStateOf<NvFileEntry?>(null) }
@@ -206,6 +209,9 @@ internal fun FileBrowserScreen(
     // C5 二期："..."过滤/排序弹层、多选批量删除确认
     var showToolsSheet by remember(state.sourceId) { mutableStateOf(false) }
     var confirmDeleteSelection by remember(state.sourceId) { mutableStateOf(false) }
+    // 收藏页与NAS文件管理 T5：新建文件夹玻璃输入框 + 「移动到…」选择器（待移动条目快照）
+    var showMkdirDialog by remember(state.sourceId) { mutableStateOf(false) }
+    var movePickerEntries by remember(state.sourceId) { mutableStateOf<List<NvFileEntry>>(emptyList()) }
     val shareScope = rememberCoroutineScope()
     var shareJob by remember { mutableStateOf<Job?>(null) }
     var shareProgress by remember { mutableStateOf<Float?>(null) }   // null = 未在下载
@@ -257,6 +263,9 @@ internal fun FileBrowserScreen(
     // 记忆存会话内存（remember）：杀 app 后回到默认顶部，与常见文件管理器一致
     val isLocalSource = state.source?.protocol == NvProtocol.Local
     val currentDirPath = state.breadcrumb.fold("") { acc, seg -> NvPaths.join(acc, seg) }
+    // 收藏页与NAS文件管理 T5：写入口可用性单点收口（当前目录口径——供多选底栏与工具抽屉
+    // 新建文件夹复用；长按菜单按条目路径另行判定）
+    val writableHere = NvWriteAccess.isWritable(state.source, currentDirPath)
     // ── 隐私锁（Task 13）：锁定行渲染/解锁流 ──
     val pendingRepoint by vm.pendingRepoint.collectAsState()
     // 锁定目录行点击 → 解锁面板（持该目录范围上下文，解锁成功后放行进入）
@@ -624,74 +633,76 @@ internal fun FileBrowserScreen(
         }
         // 5.4 多选底栏
         if (state.selectionMode) {
-            NvSelectionBar(
-                actions = listOf(
-                    NvSelectionAction(stringResource(R.string.files_play_selected), Icons.Outlined.PlayCircle) {
-                        if (selectedVideos.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.files_no_playable_video),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            // 2026-09-15：按列表顺序建播放队列连播（原二期 TODO 落地）
-                            val urls = selectedVideos.map { vm.playUrl(state.sourceId, it) }
-                            onPlayInFolder(urls.first(), urls, 0)
-                        }
-                    },
-                    NvSelectionAction(stringResource(R.string.files_add_favorite), Icons.Outlined.Favorite) {
-                        vm.batchAddFavorites(state.sourceId, selectedEntries)
-                    },
-                    NvSelectionAction(
-                        stringResource(R.string.files_exclude_from_library),
-                        Icons.Outlined.VisibilityOff,
-                        enabled = selectedEntries.isNotEmpty() && selectedEntries.all { it.isDir },
-                    ) {
-                        val dirs = selectedEntries.filter { it.isDir }
-                            .map { it.path.trimEnd('/') }.filter { it.isNotEmpty() && it != "/" }
-                        if (dirs.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.files_exclude_pick_dirs_first),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            confirmExcludeDirs = dirs
-                        }
-                    },
-                    NvSelectionAction(stringResource(R.string.files_delete), Icons.Outlined.Delete, enabled = isLocalSource) {
-                        if (!isLocalSource) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.files_nas_delete_unsupported),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else if (selectedEntries.none { !it.isDir }) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.files_delete_pick_files_first),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            confirmDeleteSelection = true
-                        }
-                    },
-                    NvSelectionAction(stringResource(R.string.files_open_with), Icons.Outlined.OpenInNew, enabled = openWithEnabled) {
-                        if (openWithEnabled) {
-                            val e = selectedEntries[0]
-                            if (e.size > NvFileRouter.SHARE_CONFIRM_BYTES) confirmBigShare = e
-                            else launchShare(e, vm.playUrl(state.sourceId, e))
-                        } else {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.files_open_with_single_only),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                    NvSelectionAction(stringResource(R.string.files_deselect_all), Icons.Outlined.Deselect) { vm.clearSelection() },
-                ),
-            )
+            // 2026-11-30 T5：写项放开到 SMB/WebDAV/SFTP/LOCAL（Jellyfin 与 SMB 虚拟根整组隐藏）；
+            // 删除不再有本地/远程分支，也不再预滤目录（混合文件+目录全部参与，VM 逐项执行+汇总）；
+            // 写忙态置灰（单飞闸拒绝无 toast，灰显即反馈）
+            val barActions = mutableListOf<NvSelectionAction>()
+            barActions += NvSelectionAction(stringResource(R.string.files_play_selected), Icons.Outlined.PlayCircle) {
+                if (selectedVideos.isEmpty()) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.files_no_playable_video),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    // 2026-09-15：按列表顺序建播放队列连播（原二期 TODO 落地）
+                    val urls = selectedVideos.map { vm.playUrl(state.sourceId, it) }
+                    onPlayInFolder(urls.first(), urls, 0)
+                }
+            }
+            barActions += NvSelectionAction(stringResource(R.string.files_add_favorite), Icons.Outlined.Favorite) {
+                vm.batchAddFavorites(state.sourceId, selectedEntries)
+            }
+            barActions += NvSelectionAction(
+                stringResource(R.string.files_exclude_from_library),
+                Icons.Outlined.VisibilityOff,
+                enabled = selectedEntries.isNotEmpty() && selectedEntries.all { it.isDir },
+            ) {
+                val dirs = selectedEntries.filter { it.isDir }
+                    .map { it.path.trimEnd('/') }.filter { it.isNotEmpty() && it != "/" }
+                if (dirs.isEmpty()) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.files_exclude_pick_dirs_first),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    confirmExcludeDirs = dirs
+                }
+            }
+            if (writableHere) {
+                // 空选择不弹 0 计数确认框（原「先勾选文件」门控仅保留空集语义，目录不再被排除）
+                barActions += NvSelectionAction(
+                    stringResource(R.string.files_delete), Icons.Outlined.Delete,
+                    enabled = selectedEntries.isNotEmpty() && !state.writeBusy,
+                ) {
+                    if (selectedEntries.isNotEmpty() && !state.writeBusy) confirmDeleteSelection = true
+                }
+                barActions += NvSelectionAction(
+                    stringResource(R.string.files_move_to), Icons.AutoMirrored.Outlined.DriveFileMove,
+                    enabled = selectedEntries.isNotEmpty() && !state.writeBusy,
+                ) {
+                    if (selectedEntries.isNotEmpty() && !state.writeBusy) {
+                        movePickerEntries = selectedEntries
+                        vm.openMovePicker(state.sourceId)
+                    }
+                }
+            }
+            barActions += NvSelectionAction(stringResource(R.string.files_open_with), Icons.Outlined.OpenInNew, enabled = openWithEnabled) {
+                if (openWithEnabled) {
+                    val e = selectedEntries[0]
+                    if (e.size > NvFileRouter.SHARE_CONFIRM_BYTES) confirmBigShare = e
+                    else launchShare(e, vm.playUrl(state.sourceId, e))
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.files_open_with_single_only),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            barActions += NvSelectionAction(stringResource(R.string.files_deselect_all), Icons.Outlined.Deselect) { vm.clearSelection() }
+            NvSelectionBar(actions = barActions)
         }
         }
         // 顶栏三态（悬浮玻璃层，Box 末尾声明做内容兄弟）：多选 NvSelectionTopBar（面包屑隐藏）
@@ -729,9 +740,37 @@ internal fun FileBrowserScreen(
                 ),
             )
         }
+        // 「移动到…」全屏目录选择器（Box 末位：盖住列表与顶栏；独立状态来自 VM，不污染主浏览）
+        movePicker?.let { picker ->
+            NvMovePickerScreen(
+                picker = picker,
+                source = state.source,
+                movingEntries = movePickerEntries,
+                writeBusy = state.writeBusy,
+                onNavigate = vm::movePickerNavigate,
+                onRetry = vm::movePickerRetry,
+                onClose = {
+                    vm.closeMovePicker()
+                    movePickerEntries = emptyList()
+                },
+                onConfirm = {
+                    val targets = movePickerEntries
+                    val targetDir = picker.dirPath
+                    // 先关选择器（关闭即清理状态），再发起写（VM 完成后 retryListing 刷新主浏览）
+                    vm.closeMovePicker()
+                    movePickerEntries = emptyList()
+                    when {
+                        targets.isEmpty() -> Unit
+                        targets.size == 1 -> vm.moveTo(state.sourceId, targets[0], targetDir)
+                        else -> vm.moveSelected(state.sourceId, targets, targetDir)
+                    }
+                },
+            )
+        }
     }
 
     // 5.1/5.2 "..."弹层：类型过滤器（NvCheckRow 六类 + 显示 N 项/重置）+ 排序方式（单选 + 文件夹恒置顶）
+    // 2026-11-30 T5：可写源顶部加「新建文件夹」（Jellyfin/SMB 虚拟根整项不出现；写忙态置灰）
     if (showToolsSheet) {
         NvFilterSortSheet(
             state = state,
@@ -743,30 +782,40 @@ internal fun FileBrowserScreen(
             },
             onSortMode = vm::onSortModeChange,
             onDirsFirst = vm::onDirsFirstChange,
+            onCreateFolder = if (writableHere) {
+                {
+                    showToolsSheet = false
+                    showMkdirDialog = true
+                }
+            } else {
+                null
+            },
+            createFolderEnabled = !state.writeBusy,
             onDismiss = { showToolsSheet = false },
         )
     }
 
-    // 5.4 批量删除确认（仅本地）
+    // 5.4 批量删除确认（文件+目录混合逐项执行；标题按 N 个文件 + M 个文件夹计数）
     if (confirmDeleteSelection) {
-        val files = selectedEntries.filter { !it.isDir }
+        val fileCount = selectedEntries.count { !it.isDir }
+        val dirCount = selectedEntries.count { it.isDir }
         NvConfirmDialog(
-            title = pluralStringResource(R.plurals.files_delete_n_confirm, files.size, files.size),
+            title = deleteSelectionTitle(fileCount, dirCount),
             message = stringResource(R.string.files_delete_selection_msg),
             confirmText = stringResource(R.string.files_delete),
             danger = true,
             onConfirm = {
                 confirmDeleteSelection = false
-                vm.deleteSelectedLocal(state.sourceId, files)
+                // 不预滤目录：混合选择整体交 VM 逐项执行（在播项拒绝计入失败，结束汇总）
+                vm.deleteSelected(state.sourceId, selectedEntries)
             },
             onDismiss = { confirmDeleteSelection = false },
         )
     }
 
-    // 三.2 长按菜单（修订）：① 加入/取消收藏 ② 标记已看/取消已看 ③ 加入媒体库 ④ LOCAL 重命名/删除 ⑤ 显示信息 ⑥ 多选
+    // 三.2 长按菜单（修订）：① 加入/取消收藏 ② 标记已看/取消已看 ③ 加入媒体库 ④ 写操作 ⑤ 显示信息 ⑥ 多选
     actionEntry?.let { e ->
         val isFavorite = vm.mediaKeyOf(state.sourceId, e) in favoriteKeys
-        val isLocal = state.source?.protocol == NvProtocol.Local
         val history = historyByKey[vm.mediaKeyOf(state.sourceId, e)]
         val isWatched = history != null && history.durationMs > 0L &&
             history.positionMs >= history.durationMs * 0.95
@@ -817,9 +866,17 @@ internal fun FileBrowserScreen(
                 },
             )
             // 2026-09-15：删「加入媒体库」假菜单项——媒体索引已全自动（加源即扫描入库），假动作只误导
-            if (isLocal) {
-                NvSheetListItem(stringResource(R.string.files_rename), onClick = { renameEntry = e; actionEntry = null })
-                NvSheetListItem(stringResource(R.string.files_delete), onClick = { deleteEntry = e; actionEntry = null })
+            // 2026-11-30 T5：写项放开到 SMB/WebDAV/SFTP/LOCAL（Jellyfin 与 SMB 虚拟根整段隐藏）；
+            // 写忙态置灰不隐藏（单飞闸拒绝无 toast，灰显即反馈，T4 复审 P3-2）；在播拒绝由 VM toast 承担
+            if (NvWriteAccess.isWritable(state.source, e.path)) {
+                val busy = state.writeBusy
+                NvSheetListItem(stringResource(R.string.files_rename), enabled = !busy, onClick = { renameEntry = e; actionEntry = null })
+                NvSheetListItem(stringResource(R.string.files_delete), enabled = !busy, onClick = { deleteEntry = e; actionEntry = null })
+                NvSheetListItem(stringResource(R.string.files_move_to), enabled = !busy, onClick = {
+                    actionEntry = null
+                    movePickerEntries = listOf(e)
+                    vm.openMovePicker(state.sourceId)
+                })
             }
             // 2026-10-09 批次二评审（T4）：5.4 选择模式全链（enterSelectionMode/勾选/批量收藏/
             // 批量删除）此前零 UI 入口——长按语义已让位操作菜单（BUG-C-R6-02），补「多选」项接线
@@ -925,7 +982,7 @@ internal fun FileBrowserScreen(
     }
     NvCastMeteredDialogHost(castGate)
 
-    // LOCAL 重命名对话框
+    // 重命名对话框（SMB/WebDAV/SFTP/LOCAL 全协议；玻璃 AlertDialog + NvTextField 外观既有不变）
     renameEntry?.let { e ->
         var newName by remember(e.path) { mutableStateOf(e.name) }
         AlertDialog(
@@ -939,7 +996,8 @@ internal fun FileBrowserScreen(
                 NvTextButton(
                     text = stringResource(R.string.files_rename),
                     onClick = {
-                        vm.renameLocalFile(state.sourceId, e, newName.trim())
+                        // T5：统一写入口（账本迁移 + 在播禁写 + 单飞忙态 + 错误分类）
+                        vm.renameEntry(state.sourceId, e, newName.trim())
                         renameEntry = null
                     },
                     enabled = newName.isNotBlank() && newName != e.name,
@@ -949,15 +1007,45 @@ internal fun FileBrowserScreen(
         )
     }
 
-    // LOCAL 删除确认
+    // 新建文件夹（作用于当前目录；玻璃输入对话框与重命名同款；空名禁确认）
+    if (showMkdirDialog) {
+        var folderName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showMkdirDialog = false },
+            containerColor = NvColors.GlassFillStrong,
+            shape = NvShape.Dialog,
+            title = { Text(stringResource(R.string.files_new_folder), style = NvTypography.TitleMedium, color = NvColors.TextPrimary) },
+            text = { NvTextField(stringResource(R.string.files_folder_name), folderName, { folderName = it }, Modifier.fillMaxWidth()) },
+            confirmButton = {
+                NvTextButton(
+                    text = stringResource(R.string.files_create),
+                    onClick = {
+                        val name = folderName.trim()
+                        showMkdirDialog = false
+                        vm.mkdir(state.sourceId, NvPaths.join(currentDirPath, name))
+                    },
+                    enabled = folderName.isNotBlank(),
+                )
+            },
+            dismissButton = { NvTextButton(text = stringResource(R.string.files_cancel), onClick = { showMkdirDialog = false }) },
+        )
+    }
+
+    // 删除确认：目录文案明示「将删除该文件夹及其全部内容」（递归删除统一口径）
     deleteEntry?.let { e ->
         NvConfirmDialog(
-            title = stringResource(R.string.files_delete_file_confirm, e.name),
-            message = stringResource(R.string.files_delete_single_msg),
+            title = if (e.isDir) {
+                stringResource(R.string.files_delete_dir_confirm, e.name)
+            } else {
+                stringResource(R.string.files_delete_file_confirm, e.name)
+            },
+            message = stringResource(
+                if (e.isDir) R.string.files_delete_dir_msg else R.string.files_delete_single_msg,
+            ),
             confirmText = stringResource(R.string.files_delete),
             danger = true,
             onConfirm = {
-                vm.deleteLocalFile(state.sourceId, e)
+                vm.deleteEntry(state.sourceId, e)
                 deleteEntry = null
             },
             onDismiss = { deleteEntry = null },
@@ -1115,6 +1203,8 @@ internal fun FileBrowserScreen(
 
 // 5.1/5.2 过滤 + 排序弹层（"..."入口）：六类 NvCheckRow（默认全勾 = 无过滤，确定后生效）
 // + 排序单选（即时生效，DataStore 持久化）+「文件夹恒置顶」NvSwitchRow
+// 2026-11-30 T5：可写源顶部加「新建文件夹」（[onCreateFolder] null = 不渲染整项——Jellyfin/
+// SMB 虚拟根；写忙态经 [createFolderEnabled] 置灰）
 @Composable
 internal fun NvFilterSortSheet(
     state: NvBrowserUiState,
@@ -1124,6 +1214,8 @@ internal fun NvFilterSortSheet(
     onSortMode: (NvSortMode) -> Unit,
     onDirsFirst: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    onCreateFolder: (() -> Unit)? = null,
+    createFolderEnabled: Boolean = true,
 ) {
     // 草稿态：打开时取当前过滤，确定才写入（弹层内勾选即时回显命中数）
     var draftTypes by remember { mutableStateOf(state.enabledTypes) }
@@ -1133,6 +1225,14 @@ internal fun NvFilterSortSheet(
         }
     }
     NvBottomSheet(onDismiss = onDismiss) {
+        onCreateFolder?.let { onCreate ->
+            NvSheetListItem(
+                stringResource(R.string.files_new_folder),
+                enabled = createFolderEnabled,
+                onClick = onCreate,
+            )
+            HorizontalDivider(color = NvColors.Divider, thickness = 1.dp)
+        }
         Text(
             stringResource(R.string.files_type_filter_title),
             Modifier.padding(horizontal = NvSpacing.L, vertical = NvSpacing.S),
@@ -1183,6 +1283,22 @@ internal fun NvFilterSortSheet(
             showDivider = false,
         )
     }
+}
+
+/**
+ * 批量删除确认标题（设计 §5.3「N 个文件 + M 个文件夹」计数）：纯文件沿用既有 plurals 文案、
+ * 纯目录用目录专用 plurals、混合用组合模板（两份 plurals 结果拼进 %1$s/%2$s——Android
+ * plurals 只支持单计数，双计数靠字符串组合，五语 parity 由 LocalizationKeyParityTest 兜底）。
+ */
+@Composable
+internal fun deleteSelectionTitle(fileCount: Int, dirCount: Int): String = when {
+    dirCount == 0 -> pluralStringResource(R.plurals.files_delete_n_confirm, fileCount, fileCount)
+    fileCount == 0 -> pluralStringResource(R.plurals.files_delete_n_dirs_confirm, dirCount, dirCount)
+    else -> stringResource(
+        R.string.files_delete_n_mixed,
+        pluralStringResource(R.plurals.files_delete_count_files, fileCount, fileCount),
+        pluralStringResource(R.plurals.files_delete_count_dirs, dirCount, dirCount),
+    )
 }
 
 /** 六类文件类型图标（C5 §5.1 NvCheckRow 行首） */

@@ -910,6 +910,77 @@ class FilesViewModel(
         toastUi(batchSummaryMessage(done, errors, blocked, allClear, allFailed, partial))
     }
 
+    // ---------- 「移动到…」目录选择器（收藏页与NAS文件管理 T5，设计 §5.3） ----------
+    // 独立 StateFlow + repo.list 直列：不写 _browser、不触发主浏览的面包屑/搜索/缩略图管线。
+    // 状态模型与落点判定在 NvMovePicker.kt；VM 只持状态与列目录方法（T4 复审 P3-6 防膨胀）。
+
+    private val _movePicker = MutableStateFlow<NvMovePickerState?>(null)
+    val movePicker: StateFlow<NvMovePickerState?> = _movePicker.asStateFlow()
+    private var movePickerJob: Job? = null
+    private var movePickerGen = 0
+
+    /** 打开目录选择器（单条目/批量共用）：Jellyfin 无写能力 → 不打开（UI 侧已隐藏入口，双保险） */
+    fun openMovePicker(sourceId: Long) {
+        val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return
+        if (src.type == SourceType.JELLYFIN) return
+        listMovePickerDir(sourceId, emptyList())
+    }
+
+    /** 选择器内导航：点目录行下钻 / 点面包屑回上级 / 返回键回上级（空列表 = 源根） */
+    fun movePickerNavigate(breadcrumb: List<String>) {
+        val current = _movePicker.value ?: return
+        listMovePickerDir(current.sourceId, breadcrumb)
+    }
+
+    /** 选择器列目录失败重试（留在当前目录） */
+    fun movePickerRetry() {
+        val current = _movePicker.value ?: return
+        listMovePickerDir(current.sourceId, current.breadcrumb)
+    }
+
+    /** 关闭选择器：关闭即清理状态（取消在途请求 + 代次推进防迟到结果回写） */
+    fun closeMovePicker() {
+        movePickerGen++
+        movePickerJob?.cancel()
+        movePickerJob = null
+        _movePicker.value = null
+    }
+
+    private fun listMovePickerDir(sourceId: Long, breadcrumb: List<String>) {
+        val src = _sources.value.firstOrNull { it.id == sourceId }?.entity ?: return
+        val protocol = NvProtocol.of(src.type) ?: return
+        val dirPath = breadcrumb.fold("") { acc, seg -> NvPaths.join(acc, seg) }
+        _movePicker.value = NvMovePickerState(
+            sourceId = sourceId,
+            breadcrumb = breadcrumb.toList(),
+            dirPath = dirPath,
+            loading = true,
+            error = null,
+        )
+        val gen = ++movePickerGen
+        movePickerJob?.cancel()
+        movePickerJob = viewModelScope.launch {
+            val result = try {
+                repo.list(src, dirPath)
+            } catch (e: CancellationException) {
+                throw e   // 关闭/换目录是正常流程，不包装成失败
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+            if (gen != movePickerGen) return@launch
+            result.fold(
+                onSuccess = { list ->
+                    // 仅目录行（文件不可作落点也不可进入）；按名称排序与 LOCAL 列表口径一致
+                    val dirs = toUiEntries(list).filter { it.isDir }.sortedBy { it.name.lowercase() }
+                    _movePicker.update { it?.copy(loading = false, entries = dirs, error = null) }
+                },
+                onFailure = { e ->
+                    _movePicker.update { it?.copy(loading = false, error = mapConnectError(e, protocol)) }
+                },
+            )
+        }
+    }
+
     private fun toUiSource(e: SourceEntity): NvSource? {
         val protocol = NvProtocol.of(e.type) ?: return null
         return NvSource(

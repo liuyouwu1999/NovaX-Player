@@ -92,8 +92,6 @@
     <string name="files_remove_favorite">お気に入りから削除</string>
     <string name="files_exclude_from_library">ライブラリから除外</string>
     <string name="files_exclude_pick_dirs_first">除外するフォルダーを先に選択してください</string>
-    <string name="files_nas_delete_unsupported">NAS ソースの削除は今後のバージョンで対応予定です</string>
-    <string name="files_delete_pick_files_first">削除するファイルを先に選択してください</string>
     <string name="files_open_with">別のアプリで開く</string>
     <string name="files_open_with_single_only">ローカルの単一の非動画ファイルのみ対応しています</string>
     <string name="files_deselect_all">すべて解除</string>
@@ -107,9 +105,9 @@
     <plurals name="files_delete_n_confirm">
         <item quantity="other">%1$d件のファイルを削除しますか？</item>
     </plurals>
-    <string name="files_delete_selection_msg">選択したファイルをローカルストレージから削除します。元に戻せません</string>
+    <string name="files_delete_selection_msg">選択した項目を完全に削除します。フォルダーは内容ごとすべて削除されます。元に戻せません</string>
     <string name="files_delete_file_confirm">ファイル「%1$s」を削除しますか？</string>
-    <string name="files_delete_single_msg">このファイルをローカルストレージから削除します。元に戻せません</string>
+    <string name="files_delete_single_msg">ファイルを完全に削除します。元に戻せません</string>
     <string name="files_rename">名前を変更</string>
     <string name="files_new_name">新しいファイル名</string>
     <string name="files_delete_failed_toast">削除に失敗しました</string>
@@ -317,4 +315,27 @@
     <plurals name="files_move_failed_count">
         <item quantity="other">%1$d件の移動に失敗しました</item>
     </plurals>
+
+    <!-- 2026-11-30 お気に入りページとNASファイル管理 T5：ファイルページ書き込みUI（長押しメニュー/複数選択バー/新規フォルダー/ディレクトリ選択） -->
+    <string name="files_move_to">移動…</string>
+    <string name="files_move_here">ここに移動</string>
+    <string name="files_new_folder">新しいフォルダー</string>
+    <string name="files_folder_name">フォルダー名</string>
+    <string name="files_create">作成</string>
+    <string name="files_move_into_self">項目を自身またはそのサブフォルダーへ移動できません</string>
+    <string name="files_move_cross_share">同じ SMB 共有内でのみ移動できます</string>
+    <string name="files_move_no_subdirs">サブフォルダーはありません</string>
+    <string name="files_move_no_subdirs_hint">ファイルは移動先に指定できません</string>
+    <string name="files_delete_dir_confirm">フォルダー「%1$s」を削除しますか？</string>
+    <string name="files_delete_dir_msg">フォルダーとその内容をすべて完全に削除します。元に戻せません</string>
+    <plurals name="files_delete_n_dirs_confirm">
+        <item quantity="other">%1$d件のフォルダーを削除しますか？</item>
+    </plurals>
+    <plurals name="files_delete_count_files">
+        <item quantity="other">%1$d件のファイル</item>
+    </plurals>
+    <plurals name="files_delete_count_dirs">
+        <item quantity="other">%1$d件のフォルダー</item>
+    </plurals>
+    <string name="files_delete_n_mixed">%1$sと%2$sを削除しますか？</string>
 </resources>
