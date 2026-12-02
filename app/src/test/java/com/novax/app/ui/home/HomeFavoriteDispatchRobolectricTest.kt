@@ -228,8 +228,10 @@ class HomeFavoriteDispatchRobolectricTest {
     fun dispatch_localExistingFile_launchesPlayer() = runBlocking {
         // LOCAL 行直播分支（resumeFrom 对 sourceId==null 走 e.path 直起）要求「非 mock 路径」
         // = "/" 开头（Android LOCAL 收藏恒绝对斜杠路径；Windows 盘符路径会被 isMockMediaId
-        // 归为 mock）——用 "/" 根路径真实落盘（Windows File 将其解析到当前盘根），语义与真机一致
-        val slashPath = "/novax_fav_dispatch_tmp/fav_dispatch_existing.mkv"
+        // 归为 mock）——用 "/" 根路径真实落盘：Linux CI 落 /tmp（runner 可写），Windows 落
+        // 当前盘根，语义与真机一致（T7 复审 P3-2 卫生项：勿写盘根 /novax_* 专用目录，
+        // CI runner 无根目录写权→FileNotFoundException，v1.0.0.26 tag CI 实证）
+        val slashPath = "/tmp/novax_fav_dispatch_tmp/fav_dispatch_existing.mkv"
         val diskFile = java.io.File(slashPath)
         diskFile.parentFile.mkdirs()
         diskFile.writeText("x")
