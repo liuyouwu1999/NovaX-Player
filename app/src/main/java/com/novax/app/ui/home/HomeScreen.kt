@@ -66,7 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.novax.app.R
-import com.novax.app.data.NvGraph
 import com.novax.app.data.db.MediaItemEntity
 import com.novax.app.data.db.ThumbState
 import com.novax.app.data.db.WatchHistoryEntity
@@ -91,7 +90,6 @@ import com.novax.app.ui.glass.nvGlassSource
 import com.novax.app.ui.files.NvFilesDeepLink
 import com.novax.app.ui.files.breadcrumbOf
 import com.novax.app.ui.theme.NvColors
-import kotlinx.coroutines.launch
 
 // 2026-09-15 首页重设计：全部真实数据（继续观看 JOIN 真帧 / 最近添加 / 收藏真帧 / 媒体库概览），
 // 零假交互（旧版假搜索 Toast / 假扫描骨架 / 假下拉刷新已删）。
@@ -104,6 +102,7 @@ fun HomeScreen(
     onGoToSettings: (() -> Unit)? = null,
     onOpenAddSource: (() -> Unit)? = null,   // 切文件 Tab + 一次性打开添加源向导（宿主组合实现）
     onOpenFolder: (() -> Unit)? = null,     // 2026-10-13 长按「打开所在文件夹」：切文件 Tab（宿主 switchTab）
+    onOpenFavorites: (() -> Unit)? = null,  // 收藏页与NAS文件管理 T7：收藏区块「查看全部 ›」→ 收藏页全屏路由
 ) {
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel(factory = HomeViewModel.factory(context.applicationContext))
@@ -237,9 +236,15 @@ fun HomeScreen(
                     }
                 }
 
-                // ── 收藏（真帧；空 → 整块隐藏） ──
+                // ── 收藏（真帧；空 → 整块隐藏，「查看全部」随块隐藏——空态入口是 T8 文件页星标） ──
                 if (state.favoriteRows.isNotEmpty()) {
-                    item(key = "fav-header") { NvSectionHeader(stringResource(R.string.home_section_favorites)) }
+                    item(key = "fav-header") {
+                        NvSectionHeader(
+                            stringResource(R.string.home_section_favorites),
+                            onMoreClick = onOpenFavorites,
+                            actionText = stringResource(R.string.fav_view_all),
+                        )
+                    }
                     item(key = "fav-row") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = NvSpacing.L),
@@ -248,7 +253,11 @@ fun HomeScreen(
                             items(state.favoriteRows, key = { it.key }) { row ->
                                 FavoritePosterCard(
                                     row = row,
-                                    onClick = { openRealFavorite(context, scope, row) },
+                                    onClick = {
+                                        row.entity?.let { fav ->
+                                            openFavorite(context, scope, vm, fav) { onOpenFolder?.invoke() }
+                                        }
+                                    },
                                     onLongClick = { row.entity?.let { sheetRealFav = it } },
                                 )
                             }
@@ -330,6 +339,9 @@ fun HomeScreen(
                     keyPath,
                     item.name,
                     vm.watchKindOf(item),
+                    // 收藏页与NAS文件管理 T6 裁决 B：媒体库行现成 sizeBytes 快照随收藏落库
+                    // （封面旁路缓存键用；LOCAL 播放历史键行的 sizeBytes 同为免费快照）
+                    sizeBytes = item.sizeBytes,
                 )
                 toast(if (isFav) unfavoritedToast else favoritedToast)
                 sheetItem = null
@@ -376,7 +388,7 @@ fun HomeScreen(
                 selected = isFav,
             ) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                vm.toggleRealFavorite(fav.sourceId, fav.path, fav.title, fav.kind)
+                vm.toggleRealFavorite(fav.sourceId, fav.path, fav.title, fav.kind, fav.sizeBytes)
                 toast(if (isFav) unfavoritedToast else favoritedToast)
                 sheetRealFav = null
             }
@@ -395,50 +407,29 @@ private fun playMediaItem(context: Context, vm: HomeViewModel, item: MediaItemEn
     )
 }
 
-/** 收藏行点击：真文件 → 续播（有历史 seek，无则从头）；假数据影片（历史遗留收藏）忽略（mock 已退役） */
-private fun openRealFavorite(context: Context, scope: kotlinx.coroutines.CoroutineScope, row: FavoriteRow) {
-    val fav = row.entity ?: return
-    if (NvPlaybackLauncher.isMockMediaId(fav.path)) return
-    scope.launch {
-        // BUG-E（死链收藏，T2-03/T3-03）：打开前校验目标可达——文件已删/已移时提示并
-        // 顺手清掉死收藏，不再误导进入与目标无关的会话播放器
-        val reachable = runCatching {
-            if (fav.sourceId == null) {
-                java.io.File(fav.path).isFile
-            } else {
-                NvGraph.mediaItemDao(context.applicationContext)
-                    .findByKey(fav.sourceId, fav.path) != null
-            }
-        }.getOrDefault(true)
-        if (!reachable) {
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.home_dead_favorite_cleaned),
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-            runCatching { NvGraph.favoriteDao(context.applicationContext).deleteByKey(fav.sourceId, fav.path) }
-            return@launch
-        }
-        // 隐私口径（Task 14）：getForResume 只查明文行——锁定内容的历史行在 hash 键上，
-        // 改走三级链（明文 → hash 行解密 → 会话内进度）；fav 已在上游数据层解密为明文形态
-        val hist = com.novax.app.player.NvHistoryDirect.findForPlayback(
-            com.novax.app.data.db.MediaDb.get(context.applicationContext),
-            com.novax.app.data.privacy.NvPrivacyAccess.get(context.applicationContext),
-            fav.sourceId,
-            fav.path,
-        )
-        val entity = hist ?: WatchHistoryEntity(
-            sourceId = fav.sourceId,
-            sourceType = null,
-            path = fav.path,
-            title = fav.title,
-            kind = fav.kind,
-            positionMs = 0L,
-            durationMs = 0L,
-            watchedAt = 0L,
-        )
-        NvPlaybackLauncher.resumeFrom(context, entity)
-    }
+/**
+ * 收藏行点击分流（收藏页与NAS文件管理 T7，设计 §5.4「收藏页与首页收藏 rail 同一分流」）：
+ * 执行体统一在共享 [openFavoriteRouted]（FOLDER → 深链跳目录（breadcrumb 全段）、文件 →
+ * 直接播放、LOCAL 失效文件 → toast 不删收藏、遗留 mock → 忽略）。**旧「死收藏自动清理」
+ * （openRealFavorite 的 media 行判活 + deleteByKey）已废除——点击失败一律报错、永不静默
+ * 删收藏（BUG-E/T2-03 存量数据丢失缺陷的根治；想删走长按取消收藏）。**
+ * [goToFiles] = 宿主切文件 Tab（NavHost switchTab）；无文件夹概念的收藏分流判定层自行排除。
+ */
+private fun openFavorite(
+    context: Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    vm: HomeViewModel,
+    fav: com.novax.app.data.db.FavoriteEntity,
+    goToFiles: () -> Unit,
+) {
+    com.novax.app.ui.favorites.openFavoriteRouted(
+        context = context,
+        scope = scope,
+        fav = fav,
+        folderTarget = vm.favoriteTargetOf(fav.sourceId, fav.path, fav.kind == com.novax.app.data.db.FavoriteEntity.KIND_FOLDER),
+        onGoToFiles = goToFiles,
+        missingFileText = context.getString(R.string.fav_file_missing_toast),
+    )
 }
 
 // ---------- 小组件 ----------
@@ -616,22 +607,31 @@ private fun OverviewCard(line: String, sourceCount: Int, onClick: () -> Unit) {
 
 // ---------- 卡片 ----------
 
-/** 收藏行卡片：真帧（JOIN media_items）→ 首字母渐变兜底 */
+/** 收藏行卡片：真帧（JOIN media_items/封面链）→ 首字母渐变兜底；文件夹收藏 → 文件夹徽标卡（按 kind 出卡，设计 §5.4） */
 @Composable
 private fun FavoritePosterCard(
     row: FavoriteRow,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    NvPosterCard(
-        title = row.title,
-        subtitle = row.subtitle ?: "",
-        posterFile = row.thumbPath?.let { java.io.File(it) },
-        posterUrl = row.posterUrl,
-        onClick = onClick,
-        onLongClick = onLongClick,
-        modifier = Modifier.width(110.dp),
-    )
+    if (row.entity?.kind == com.novax.app.data.db.FavoriteEntity.KIND_FOLDER) {
+        com.novax.app.ui.favorites.NvFavoriteFolderCard(
+            title = row.title,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = Modifier.width(110.dp),
+        )
+    } else {
+        NvPosterCard(
+            title = row.title,
+            subtitle = row.subtitle ?: "",
+            posterFile = row.thumbPath?.let { java.io.File(it) },
+            posterUrl = row.posterUrl,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = Modifier.width(110.dp),
+        )
+    }
 }
 
 // §1.2 16:9 继续观看大卡（真帧/渐变兜底 + ChipPill + 底部进度条 + 40dp 播放小按钮）

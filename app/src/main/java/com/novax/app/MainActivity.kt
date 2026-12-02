@@ -488,6 +488,8 @@ fun NovaXApp() {
                             onGoToSearch = { switchTab("search") },
                             onGoToLibrary = { switchTab("library") },
                             onGoToSettings = { switchTab("settings") },
+                            // 收藏页与NAS文件管理 T7：收藏区块「查看全部 ›」→ 收藏页全屏路由（§5.5）
+                            onOpenFavorites = { navController.navigate("favorites") },
                             // 首页「添加源」：先挂一次性事件再切 Tab，文件页进入时消费并自动开向导
                             onOpenAddSource = {
                                 com.novax.app.ui.files.NvUiEvents.requestAddSourceWizard()
@@ -530,6 +532,24 @@ fun NovaXApp() {
                             onOpenFolder = { target ->
                                 // 先落事件槽，关历史页，再切文件 Tab（返回栈不悬置二级页；
                                 // lastTabBeforeSwitch 清槽——文件页返回走双击退出语义而非弹回历史页）
+                                com.novax.app.ui.files.NvFilesDeepLink.put(target)
+                                lastTabBeforeSwitch = null
+                                navController.popBackStack()
+                                navController.navigate("files") {
+                                    popUpTo("home") { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        )
+                    }
+                    // 收藏页与NAS文件管理 T7：收藏页全屏路由（设计 §5.4，照 history 全屏先例；
+                    // 入口 = 首页收藏区块「查看全部 ›」（T7）+ 文件页顶栏星标（T8）。
+                    // 跳目录复用 history 同款「落事件槽 → 关本页 → 切文件 Tab」链路）
+                    composable("favorites") {
+                        com.novax.app.ui.favorites.FavoritesScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenFolder = { target ->
                                 com.novax.app.ui.files.NvFilesDeepLink.put(target)
                                 lastTabBeforeSwitch = null
                                 navController.popBackStack()

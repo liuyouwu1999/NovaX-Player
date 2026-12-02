@@ -51,11 +51,14 @@ import coil3.compose.AsyncImage
 import com.novax.app.ui.theme.NvColors
 
 // DESIGN-SYSTEM.md §2.4 区块标题栏
+// 收藏页与NAS文件管理 T7：可选 [actionText]——首页收藏区块「查看全部 ›」入口（设计 §5.5）；
+// null = 默认「更多」（misc_more），既有调用方逐字节不变。
 @Composable
 fun NvSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     onMoreClick: (() -> Unit)? = null,
+    actionText: String? = null,
 ) {
     Row(
         modifier = modifier
@@ -69,7 +72,7 @@ fun NvSectionHeader(
         Text(title, style = NvTypography.TitleMedium)
         if (onMoreClick != null) {
             TextButton(onClick = onMoreClick) {
-                Text(stringResource(R.string.misc_more), style = NvTypography.LabelMedium, color = NvColors.TextSecondary)
+                Text(actionText ?: stringResource(R.string.misc_more), style = NvTypography.LabelMedium, color = NvColors.TextSecondary)
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp))
             }
         }

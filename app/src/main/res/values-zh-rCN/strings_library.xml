@@ -91,7 +91,6 @@
     <string name="home_unfavorite">取消收藏</string>
     <string name="home_favorited_toast">已加入收藏</string>
     <string name="home_unfavorited_toast">已取消收藏</string>
-    <string name="home_dead_favorite_cleaned">文件已失效，已从收藏清理</string>
     <string name="home_reextract_thumb">重新抽帧</string>
     <string name="home_reextracting_toast">正在重新抽取封面</string>
     <string name="home_show_path">显示文件路径</string>
@@ -129,6 +128,24 @@
     <plurals name="home_overview_images">
         <item quantity="other">%1$d 张图片</item>
     </plurals>
+
+    <!-- ═══ ui/favorites ═══ -->
+    <string name="fav_title">收藏</string>
+    <string name="fav_view_all">查看全部</string>
+    <string name="fav_search_hint">搜索收藏</string>
+    <string name="fav_cd_search">搜索</string>
+    <string name="fav_cd_sort">排序</string>
+    <string name="fav_sort_added_desc">最近收藏在前</string>
+    <string name="fav_sort_added_asc">最早收藏在前</string>
+    <string name="fav_sort_name_asc">名称 A→Z</string>
+    <string name="fav_sort_name_desc">名称 Z→A</string>
+    <string name="fav_empty_title">还没有收藏</string>
+    <string name="fav_empty_desc">长按文件或文件夹即可加入收藏</string>
+    <string name="fav_search_no_match">没有匹配的收藏</string>
+    <string name="fav_file_missing_toast">文件不存在：可能已被移动或删除</string>
+    <string name="fav_show_info">显示信息</string>
+    <string name="fav_info_title">标题</string>
+    <string name="fav_info_size">大小</string>
 
     <!-- ═══ ui/detail ═══ -->
     <string name="detail_back">返回</string>

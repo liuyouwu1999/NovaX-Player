@@ -96,7 +96,6 @@
     <string name="home_unfavorite">Remove from favorites</string>
     <string name="home_favorited_toast">Added to favorites</string>
     <string name="home_unfavorited_toast">Removed from favorites</string>
-    <string name="home_dead_favorite_cleaned">File unavailable — removed from favorites</string>
     <string name="home_reextract_thumb">Re-extract thumbnails</string>
     <string name="home_reextracting_toast">Re-extracting thumbnail</string>
     <string name="home_show_path">Show file path</string>
@@ -141,6 +140,24 @@
         <item quantity="one">%1$d image</item>
         <item quantity="other">%1$d images</item>
     </plurals>
+
+    <!-- ═══ ui/favorites ═══ -->
+    <string name="fav_title">Favorites</string>
+    <string name="fav_view_all">View all</string>
+    <string name="fav_search_hint">Search favorites</string>
+    <string name="fav_cd_search">Search</string>
+    <string name="fav_cd_sort">Sort</string>
+    <string name="fav_sort_added_desc">Recently added first</string>
+    <string name="fav_sort_added_asc">Oldest first</string>
+    <string name="fav_sort_name_asc">Name A→Z</string>
+    <string name="fav_sort_name_desc">Name Z→A</string>
+    <string name="fav_empty_title">No favorites yet</string>
+    <string name="fav_empty_desc">Long-press a file or folder to add it to favorites</string>
+    <string name="fav_search_no_match">No matching favorites</string>
+    <string name="fav_file_missing_toast">File not found — it may have been moved or deleted</string>
+    <string name="fav_show_info">Show info</string>
+    <string name="fav_info_title">Title</string>
+    <string name="fav_info_size">Size</string>
 
     <!-- ═══ ui/detail ═══ -->
     <string name="detail_back">Back</string>

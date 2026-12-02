@@ -17,6 +17,7 @@ import com.novax.app.data.scanner.NvScannerHolder
 import com.novax.app.data.db.ScanStatus
 import com.novax.app.data.scanner.ScanProgress
 import com.novax.app.ui.files.NvFilesDeepLink
+import com.novax.app.ui.files.favoriteTargetOf as sharedFavoriteTargetOf
 import com.novax.app.ui.files.folderTargetOf as sharedFolderTargetOf
 import com.novax.app.data.thumb.NvThumbHolder
 import com.novax.app.data.thumb.ThumbCache
@@ -153,6 +154,17 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         return if (f.isFile && f.length() > 0) f.absolutePath else null
     }
 
+    /**
+     * 收藏封面链 2 级旁路只读回退（收藏页与NAS文件管理 T7，设计 §5.4「首页/收藏页同口径」）：
+     * 键 = 收藏行自带 sizeBytes 快照（(sourceId, 源内相对路径, sizeBytes)）；纯磁盘零网络
+     * （一次 stat + md5，键一律经 [ThumbCache.browserThumbFile]）。LOCAL 行的反查换型在
+     * 共享纯函数 [com.novax.app.ui.favorites.resolveFavoriteCover] 内完成后进本函数。
+     */
+    private fun favoriteBypassThumb(sourceId: Long, relPath: String, sizeBytes: Long): String? {
+        val f = ThumbCache.browserThumbFile(appContext, sourceId, relPath, sizeBytes)
+        return if (f.isFile && f.length() > 0) f.absolutePath else null
+    }
+
     private val librarySnapshot = combine(
         sourceDao.observeAll(),
         mediaItemDao.observeRecentlyAdded(),
@@ -163,8 +175,10 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
 
     private val favoritesWithScan = combine(
         favoriteDao.observeAllWithThumb(),
+        sourceDao.observeAll(),
         NvScannerHolder.get(appContext).progress,
-    ) { favs, scan ->
+    ) { favs, sources, scan ->
+        cachedSources = sources
         // 隐私口径（Task 14）：密文收藏行解密展示（失败 fail-closed 滤掉）+ 锁定行滤掉；
         // JOIN 按 hash path 落空的缩略图按明文键回查（仅原密文且仍缺图的 NAS 行）
         val visible = favs.mapNotNull { f ->
@@ -172,10 +186,30 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
         }.let { pairs ->
             NvPrivacyListFilter.filter(pairs, privacy) { it.first.favorite.sourceId to it.first.favorite.path }
         }
+        // 封面查找链 1/2 级（收藏页与NAS文件管理 T7，设计 §5.4；收藏页与首页同口径纯函数，
+        // 首页恒零网络——3 级 stat 兜底仅收藏页接线，本 VM 不消费）
+        val locals = com.novax.app.ui.favorites.localRootsOf(sources)
         visible.map { (f, wasCipher) ->
-            if (!wasCipher || f.thumbnailPath != null || f.favorite.sourceId == null) f
-            else runCatching { mediaItemDao.findByKey(f.favorite.sourceId, f.favorite.path)?.thumbnailPath }.getOrNull()
-                ?.let { f.copy(thumbnailPath = it) } ?: f
+            val joinThumb = if (!wasCipher || f.thumbnailPath != null || f.favorite.sourceId == null) {
+                f.thumbnailPath
+            } else {
+                runCatching { mediaItemDao.findByKey(f.favorite.sourceId, f.favorite.path)?.thumbnailPath }.getOrNull()
+            }
+            val cover = com.novax.app.ui.favorites.resolveFavoriteCover(
+                com.novax.app.ui.favorites.NvFavoriteCoverInput(
+                    sourceId = f.favorite.sourceId,
+                    path = f.favorite.path,
+                    kind = f.favorite.kind,
+                    sizeBytes = f.favorite.sizeBytes,
+                    joinThumb = joinThumb,
+                ),
+                locals,
+                mediaItemsLookup = { sid, rel ->
+                    runCatching { mediaItemDao.findByKey(sid, rel)?.thumbnailPath }.getOrNull()
+                },
+                bypassLookup = ::favoriteBypassThumb,
+            )
+            f.favorite.toFavoriteRow(cover)
         } to scan
     }
 
@@ -193,8 +227,9 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
             scanRunning = scan.values.filter { it.status == ScanStatus.RUNNING },
             continueRows = filterContinueWatching(feed.rows.map { it.entry }, feed.validSourceIds)
                 .map { e -> e.toContinueRow(thumbByKey[favoriteKey(e.sourceId, e.path)]) },
-            favoriteRows = favs.map { it.favorite.toFavoriteRow(it.thumbnailPath) },
-            realFavoriteKeys = favs.map { favoriteKey(it.favorite.sourceId, it.favorite.path) }.toSet(),
+            // 收藏行已在 favoritesWithScan 内完成隐私过滤 + 封面链解析（FavoriteRow 形态直出）
+            favoriteRows = favs,
+            realFavoriteKeys = favs.mapTo(mutableSetOf()) { it.key },
             recentRows = recent,
             kindCounts = counts,
             sourceCount = sources.size,
@@ -228,6 +263,15 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
     fun folderTargetOf(sourceId: Long?, path: String): NvFilesDeepLink.Target? =
         if (NvPlaybackLauncher.isMockMediaId(path)) null
         else sharedFolderTargetOf(sourceId, path, cachedSources)
+
+    /**
+     * 收藏行跳目录/「打开所在文件夹」目标（收藏页与NAS文件管理 T7，设计 §5.4）：kind=FOLDER
+     * （目录收藏）跳目录本身（breadcrumb 全段不 dropLast），其余跳父目录——与收藏页共用
+     * ui.files.favoriteTargetOf 唯一实现，两处不各自推导防漂移。mock 检查同 [folderTargetOf]。
+     */
+    fun favoriteTargetOf(sourceId: Long?, path: String, isFolder: Boolean): NvFilesDeepLink.Target? =
+        if (NvPlaybackLauncher.isMockMediaId(path)) null
+        else sharedFavoriteTargetOf(sourceId, path, isFolder, cachedSources)
 
     /** 收藏唯一键（与库页 favoriteKeyOf 同构：LOCAL=(null, 绝对路径)，其余=(sourceId, 源内路径)） */
     fun favoriteKeyOf(item: MediaItemEntity): Pair<Long?, String> {
@@ -292,8 +336,11 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
      * 真收藏切换（双键查重：查有删/查无插）：kind 按条目真实类型写入
      * （旧行为恒写 MOVIE 会污染媒体库 kind 统计，2026-09-15 修复）。
      * 隐私口径（Task 9 修复轮）：经 NvFavoriteDirect——锁命中内容密文行落盘，无痕不拦收藏。
+     * sizeBytes（收藏页与NAS文件管理 T6 裁决 B / T7 落地）：首页 sheet 写点传媒体库行现成
+     * sizeBytes 快照（免费），收藏封面旁路缓存键用；旧调用（sheetRealFav 取消收藏路径）
+     * 不传 = null，行为与旧版完全一致。
      */
-    fun toggleRealFavorite(sourceId: Long?, path: String, title: String, kind: String) {
+    fun toggleRealFavorite(sourceId: Long?, path: String, title: String, kind: String, sizeBytes: Long? = null) {
         viewModelScope.launch {
             runCatching {
                 NvFavoriteDirect.toggle(
@@ -305,6 +352,7 @@ class HomeViewModel(private val appContext: Context) : ViewModel() {
                         title = title,
                         kind = kind,
                         addedAt = System.currentTimeMillis(),
+                        sizeBytes = sizeBytes,
                     ),
                 )
             }

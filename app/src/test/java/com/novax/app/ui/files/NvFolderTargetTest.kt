@@ -69,4 +69,42 @@ class NvFolderTargetTest {
         assertEquals(emptyList<String>(), breadcrumbOf("/a.mkv"))
         assertEquals(emptyList<String>(), breadcrumbOf("/"))
     }
+
+    // ---------- favoriteTargetOf（收藏页与NAS文件管理 T7，设计 §5.4） ----------
+
+    @Test fun `收藏行_文件夹跳目录本身_全段不丢末段`() {
+        // 设计 §5.4：kind=FOLDER 用 folderBreadcrumbOf 全段——folderTargetOf 的 dropLast
+        // 会把文件夹收藏跳到其父目录
+        val t = favoriteTargetOf(1L, "电影/合集", isFolder = true, sources = sources)!!
+        assertEquals(1L, t.sourceId)
+        assertEquals(listOf("电影", "合集"), t.breadcrumb)
+    }
+
+    @Test fun `收藏行_文件跳父目录_与folderTargetOf一致`() {
+        val t = favoriteTargetOf(1L, "电影/合集/a.mkv", isFolder = false, sources = sources)!!
+        assertEquals(1L, t.sourceId)
+        assertEquals(listOf("电影", "合集"), t.breadcrumb)
+        // 与既有 folderTargetOf 逐值同口径（同一实现的 isFolder=false 委托）
+        assertEquals(folderTargetOf(1L, "电影/合集/a.mkv", sources), t)
+    }
+
+    @Test fun `收藏行_LOCAL文件夹_根前缀反查加全段`() {
+        val t = favoriteTargetOf(null, "/sdcard/Movies/合集", isFolder = true, sources = sources)!!
+        assertEquals(2L, t.sourceId)
+        assertEquals(listOf("合集"), t.breadcrumb)
+    }
+
+    @Test fun `收藏行_LOCAL文件夹恰为源根_空面包屑`() {
+        val t = favoriteTargetOf(null, "/sdcard/Movies", isFolder = true, sources = sources)!!
+        assertEquals(2L, t.sourceId)
+        assertEquals(emptyList<String>(), t.breadcrumb)
+    }
+
+    @Test fun `收藏行_LOCAL文件无匹配源返回null`() {
+        assertNull(favoriteTargetOf(null, "/storage/emulated/0/Video/a.mkv", isFolder = false, sources = sources))
+    }
+
+    @Test fun `收藏行_远程直链返回null`() {
+        assertNull(favoriteTargetOf(null, "https://example.com/a.mkv", isFolder = true, sources = sources))
+    }
 }

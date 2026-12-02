@@ -32,8 +32,26 @@ object NvFilesDeepLink {
  * - 远程直链 URL / 无法回配：无文件夹概念，返回 null（调用方隐藏菜单项）。
  * mock mediaId 检查在调用方（NvPlaybackLauncher 在 ui.home，本文件不得反向依赖）。
  */
-fun folderTargetOf(sourceId: Long?, path: String, sources: List<SourceEntity>): NvFilesDeepLink.Target? {
-    if (sourceId != null) return NvFilesDeepLink.Target(sourceId, breadcrumbOf(path))
+fun folderTargetOf(sourceId: Long?, path: String, sources: List<SourceEntity>): NvFilesDeepLink.Target? =
+    favoriteTargetOf(sourceId, path, isFolder = false, sources = sources)
+
+/**
+ * 收藏行「跳目录/打开所在文件夹」目标推导（收藏页与NAS文件管理 T7，设计 §5.4）：
+ * 与 [folderTargetOf] 同一条解析链（本函数为唯一实现，folderTargetOf 委托 isFolder=false），
+ * 差别只在面包屑段数——kind=FOLDER（目录收藏）用 [folderBreadcrumbOf] 全段（目录本身即
+ * 目标，dropLast 会落在父目录）；其余（文件收藏）用 [breadcrumbOf]（文件跳其父目录）。
+ * 「打开所在文件夹」对文件与文件夹都提供（设计 §5.4 用户点名），同走本函数避免两处漂移。
+ * mock mediaId 检查在调用方。
+ */
+fun favoriteTargetOf(
+    sourceId: Long?,
+    path: String,
+    isFolder: Boolean,
+    sources: List<SourceEntity>,
+): NvFilesDeepLink.Target? {
+    fun crumbOf(p: String): List<String> =
+        if (isFolder) folderBreadcrumbOf(p) else breadcrumbOf(p)
+    if (sourceId != null) return NvFilesDeepLink.Target(sourceId, crumbOf(path))
     if (path.startsWith("/")) {
         val src = sources.firstOrNull { s ->
             if (s.type != SourceType.LOCAL) return@firstOrNull false
@@ -41,7 +59,7 @@ fun folderTargetOf(sourceId: Long?, path: String, sources: List<SourceEntity>): 
             root.isNotEmpty() && (path == root || path.startsWith("$root/"))
         } ?: return null
         val root = src.shareOrPath.trimEnd('/', '\\')
-        return NvFilesDeepLink.Target(src.id, breadcrumbOf(path.removePrefix(root)))
+        return NvFilesDeepLink.Target(src.id, crumbOf(path.removePrefix(root)))
     }
     return null
 }

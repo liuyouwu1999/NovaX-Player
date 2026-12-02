@@ -91,7 +91,6 @@
     <string name="home_unfavorite">お気に入りから削除</string>
     <string name="home_favorited_toast">お気に入りに追加しました</string>
     <string name="home_unfavorited_toast">お気に入りから削除しました</string>
-    <string name="home_dead_favorite_cleaned">ファイルが利用できないため、お気に入りから削除しました</string>
     <string name="home_reextract_thumb">サムネイルを再抽出</string>
     <string name="home_reextracting_toast">サムネイルを再抽出しています</string>
     <string name="home_show_path">ファイルパスを表示</string>
@@ -129,6 +128,24 @@
     <plurals name="home_overview_images">
         <item quantity="other">画像%1$d枚</item>
     </plurals>
+
+    <!-- ═══ ui/favorites ═══ -->
+    <string name="fav_title">お気に入り</string>
+    <string name="fav_view_all">すべて表示</string>
+    <string name="fav_search_hint">お気に入りを検索</string>
+    <string name="fav_cd_search">検索</string>
+    <string name="fav_cd_sort">並べ替え</string>
+    <string name="fav_sort_added_desc">最近追加順</string>
+    <string name="fav_sort_added_asc">古い順</string>
+    <string name="fav_sort_name_asc">名前 A→Z</string>
+    <string name="fav_sort_name_desc">名前 Z→A</string>
+    <string name="fav_empty_title">お気に入りはまだありません</string>
+    <string name="fav_empty_desc">ファイルやフォルダを長押しするとお気に入りに追加できます</string>
+    <string name="fav_search_no_match">一致するお気に入りはありません</string>
+    <string name="fav_file_missing_toast">ファイルが見つかりません: 移動または削除された可能性があります</string>
+    <string name="fav_show_info">情報を表示</string>
+    <string name="fav_info_title">タイトル</string>
+    <string name="fav_info_size">サイズ</string>
 
     <!-- ═══ ui/detail ═══ -->
     <string name="detail_back">戻る</string>
