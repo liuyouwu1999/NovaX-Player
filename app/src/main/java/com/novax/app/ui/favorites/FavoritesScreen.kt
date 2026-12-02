@@ -258,8 +258,16 @@ private fun FavoritesGrid(
             state = gridState,
             // background 在 source 之后：栏后仅有页背景的区域也要有源像素（spec §9 落地实测）
             modifier = Modifier.fillMaxSize().nvGlassSource(glassEnv).background(NvColors.Background),
-            contentPadding = PaddingValues(top = topInset, bottom = NvSpacing.XL + glassBottom),
-            horizontalArrangement = Arrangement.spacedBy(NvSpacing.M, Alignment.CenterHorizontally),
+            // 真机验收反馈（vivo，2026-12-02）：卡片贴死屏幕左缘 + 标题从屏边起排——
+            // 补左右留白并对齐库页网格惯例（start/end NvSpacing.L + 平铺 spacedBy，
+            // 卡片填满格位而非固定 110dp 居中）
+            contentPadding = PaddingValues(
+                start = NvSpacing.L,
+                top = topInset,
+                end = NvSpacing.L,
+                bottom = NvSpacing.XL + glassBottom,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(NvSpacing.M),
             verticalArrangement = Arrangement.spacedBy(NvSpacing.M),
         ) {
             items(rows, key = { it.key }) { card ->
@@ -268,7 +276,6 @@ private fun FavoritesGrid(
                         title = card.title,
                         onClick = { onClick(card.entity) },
                         onLongClick = { onLongClick(card.entity) },
-                        modifier = Modifier.width(110.dp),
                     )
                 } else {
                     NvPosterCard(
@@ -276,7 +283,6 @@ private fun FavoritesGrid(
                         posterFile = card.thumbPath?.let { java.io.File(it) },
                         onClick = { onClick(card.entity) },
                         onLongClick = { onLongClick(card.entity) },
-                        modifier = Modifier.width(110.dp),
                     )
                 }
             }
