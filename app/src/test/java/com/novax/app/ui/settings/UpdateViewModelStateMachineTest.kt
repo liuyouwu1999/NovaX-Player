@@ -249,6 +249,14 @@ class UpdateViewModelStateMachineTest {
      */
     @After
     fun tearDown() {
+        // CI 隔离时必须连 @After 一起跳过：JUnit4 在 @Before 假设失败后仍执行 @After，
+        // 而 CI 上 drain 的 runBlocking 必挂满超时再断言失败——AssertionError 会把
+        // skipped 升级为 TestCouldNotBeSkippedException（仍记 FAILED）。
+        // 2026-12-02 CI 实证：AssumptionViolatedException(:232) → AssertionError(:265)。
+        if (System.getenv("CI") != null) {
+            Dispatchers.resetMain()
+            return
+        }
         GATES.forEach { it.countDown() }
         RETURNED.forEach { it.await(3, TimeUnit.SECONDS) }
         drainDataStoreWrites()
