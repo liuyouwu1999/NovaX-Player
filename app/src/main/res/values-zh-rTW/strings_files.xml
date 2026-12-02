@@ -110,7 +110,6 @@
     <string name="files_delete_single_msg">將永久刪除該檔案，不可恢復</string>
     <string name="files_rename">重命名</string>
     <string name="files_new_name">新檔名</string>
-    <string name="files_delete_failed_toast">刪除失敗</string>
     <string name="files_multi_select">多選</string>
     <string name="files_show_info">顯示資訊</string>
     <string name="files_info_title">檔案資訊</string>

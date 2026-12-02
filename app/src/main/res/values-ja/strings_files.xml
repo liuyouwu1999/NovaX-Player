@@ -110,7 +110,6 @@
     <string name="files_delete_single_msg">ファイルを完全に削除します。元に戻せません</string>
     <string name="files_rename">名前を変更</string>
     <string name="files_new_name">新しいファイル名</string>
-    <string name="files_delete_failed_toast">削除に失敗しました</string>
     <string name="files_multi_select">複数選択</string>
     <string name="files_show_info">情報を表示</string>
     <string name="files_info_title">ファイル情報</string>

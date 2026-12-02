@@ -112,7 +112,6 @@
     <string name="files_delete_single_msg">The file will be permanently deleted. This can\'t be undone</string>
     <string name="files_rename">Rename</string>
     <string name="files_new_name">New name</string>
-    <string name="files_delete_failed_toast">Delete failed</string>
     <string name="files_multi_select">Multi-select</string>
     <string name="files_show_info">Details</string>
     <string name="files_info_title">File info</string>
