@@ -508,6 +508,8 @@ fun NovaXApp() {
                         FilesScreen(
                             onPlay = { url -> playVideo(context, url, filePlayTitle(url)) },
                             onPlayInFolder = { url, urls, idx -> playVideoQueued(context, urls, idx) },
+                            // 收藏页与NAS文件管理 T8（设计 §5.5）：文件页顶栏星标第二入口
+                            onOpenFavorites = { navController.navigate("favorites") },
                         )
                     }
                     composable("search") {

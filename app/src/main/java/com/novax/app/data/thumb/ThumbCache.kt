@@ -39,7 +39,14 @@ object ThumbCache {
     internal val TEMP_SUBDIRS = listOf("viewers", "share", "sideload_subs", "notif_art")
     private const val TEMP_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
-    /** 缩略图文件名 key：md5("sourceId:path") hex（同源同路径复用同一 jpg，重抽覆盖写） */
+    /**
+     * 通用 md5 hex 键助手：`md5("$sourceId:$path")`。**抽帧主缓存落盘键并非本函数的裸
+     * 形态**——实际含 size+mtime 防内容陈旧（Thumbnailer.thumbFile =
+     * hashKey(sourceId, "$path:$sizeBytes:$mtimeMs")，内容变→键变→重抽覆盖写）；裸 path
+     * 形态的精确消费点 = scrape_posters 海报键（NvScraper）、thumb_relay 中转名
+     * （Thumbnailer.relayFileName）、RMVB 兜底抽帧（keyPath 采集态解析）。
+     * 2026-11-30 勘误（收藏页与NAS文件管理 T8，设计 §6）：原 kdoc 误作「缩略图文件名 key」。
+     */
     fun hashKey(sourceId: Long, path: String): String =
         MessageDigest.getInstance("MD5")
             .digest("$sourceId:$path".toByteArray(Charsets.UTF_8))

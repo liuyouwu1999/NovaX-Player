@@ -620,13 +620,6 @@ class FilesViewModel(
      */
     fun renameLocalFile(sourceId: Long, entry: NvFileEntry, newName: String) = renameEntry(sourceId, entry, newName)
 
-    /**
-     * LOCAL 源长按「删除」→ 泛化单条目删除（收藏页与NAS文件管理 T4）：签名保留兼容既有
-     * FileBrowser 调用点（T5 切换入口）。行为升级=目录递归删除（旧 File.delete() 对非空
-     * 目录恒失败；设计 §5.3 目录删除统一口径 LOCAL + 三 NAS 递归）+ 账本清理走完整管道。
-     */
-    fun deleteLocalFile(sourceId: Long, entry: NvFileEntry) = deleteEntry(sourceId, entry)
-
     // ---------- 文件写操作（收藏页与NAS文件管理 T4，设计 §5.1/§5.2/§5.3） ----------
     // 单飞忙态：写动作入口互斥（写进行中拒新写，防删除中途再发起改名交错），NvBrowserUiState.writeBusy
     // 供 T5 置忙；在播禁写：目标命中当前在播条目（目录叠加子级判定）拒绝执行并提示；
@@ -2330,13 +2323,6 @@ class FilesViewModel(
             ).show()
         }
     }
-
-    /**
-     * 批量删除（仅 LOCAL 源的旧入口）→ 泛化 [deleteSelected]（收藏页与NAS文件管理 T4：
-     * LOCAL + 三 NAS 同口径，混合文件+目录逐项执行、在播按项拒绝、done/failed 汇总）。
-     * 签名保留兼容既有 FileBrowser 调用点（T5 切换入口）。
-     */
-    fun deleteSelectedLocal(sourceId: Long, entries: List<NvFileEntry>) = deleteSelected(sourceId, entries)
 
     /** 文件行点击 → 播放地址：NAS 源 novax://<sourceId><encoded path>；LOCAL 直接绝对路径。
      *  与 NvPlaybackLauncher.resumeFrom 同构（同一构造函数），保证历史/续播键一致不重复 */

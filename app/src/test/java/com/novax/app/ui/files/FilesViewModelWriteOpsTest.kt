@@ -58,7 +58,8 @@ import javax.crypto.spec.SecretKeySpec
  * - 在播禁写：精确键命中拒删 + 目录子级命中拒删 + 无在播真删（守卫放行）；
  * - 账本清理分层锚：VM deleteEntry 的账本段（purgeKeysForDelete 完整管道 + softroute 删键）
  *   直调钉死——VM 壳层 + 暂停主 Looper + 真 IO 线程组合下删除链路的账本段轮询不稳定，
- *   删除接线本体（VM → repo.delete）与账本段（同一对函数直调）分别锚定；
+ *   删除接线本体（VM → repo.delete）与账本段（同一对函数直调）分别锚定；T8 增补轻量
+ *   「接线存在性」锚（用例 9：awaitWriteIdle 返回即账本段已顺序完成，不进竞争窗口）；
  * - 单飞互斥：tryBeginWrite CAS + writeBusy UI 标志随闸翻转；
  * - 批量删除：混合逐项执行（在播项拒绝、不存在项失败、其余真删）；
  * - 存量收藏懒治理：列目录后误标目录收藏 kind→FOLDER + 缺 size 收藏行回填（零网络）；
@@ -423,6 +424,34 @@ class FilesViewModelWriteOpsTest {
         assertTrue("防环拒绝：目录原位置保留", dir.isDirectory)
         assertTrue("防环拒绝：内容不受扰动", File(dir, "x.dat").isFile)
         assertFalse("不得产生自吞目录", File(dir, "sub/mvdir").exists())
+    }
+
+    // ---- 9.（T8，T4-P2-3 销项）VM delete → 账本清理接线壳层锚 ----
+    // 上文「账本清理分层锚」注释所述的轮询超时为 T4 当年的全管道（四表+Flow 发射）同场锚定
+    // 形态；本用例只锚「接线存在性」：endWrite 在 finally、且账本段在同一协程内先于它顺序
+    // await 完成（见 FilesViewModel.deleteEntry），故 awaitWriteIdle 返回即清理已落库——
+    // 不依赖 wipe 管道与活跃 Flow 读端的竞争窗口，四表全量语义仍由 NvLedgerOpsTest 直调覆盖。
+
+    @Test
+    fun deleteEntry_账本接线_收藏与历史行随删清空() = runBlocking {
+        newFile("doomed.dat")
+        db.favoriteDao().insert(favorite("/doomed.dat"))
+        db.watchHistoryDao().insert(history("/doomed.dat"))
+        playingKey.set(null)
+
+        vm.deleteEntry(sid, entry("/doomed.dat", isDir = false))
+        awaitWriteIdle()
+
+        withTimeout(20_000) {
+            while (db.favoriteDao().findByKey(null, absOf("/doomed.dat")) != null ||
+                db.watchHistoryDao().findByKey(null, absOf("/doomed.dat")) != null
+            ) {
+                idleMain()
+                delay(50)
+            }
+        }
+        assertNull("收藏行随删除清空（VM → ledgerPurgeAfterDelete 接线实证）", db.favoriteDao().findByKey(null, absOf("/doomed.dat")))
+        assertNull("历史行随删除清空", db.watchHistoryDao().findByKey(null, absOf("/doomed.dat")))
     }
 
     // ---- 9. mkdir 入口（新建文件夹） ----

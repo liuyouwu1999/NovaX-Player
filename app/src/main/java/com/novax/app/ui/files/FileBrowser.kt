@@ -83,6 +83,7 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -179,6 +180,7 @@ internal fun FileBrowserScreen(
     onPlay: (String) -> Unit,
     onPlayInFolder: (String, List<String>, Int) -> Unit,
     onBack: () -> Unit,
+    onOpenFavorites: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -735,6 +737,12 @@ internal fun FileBrowserScreen(
                         }
                         IconButton(onClick = { vm.enterSearch() }, Modifier.size(48.dp)) {
                             Icon(Icons.Outlined.Search, stringResource(R.string.files_cd_search), Modifier.size(24.dp), tint = NvColors.TextPrimary)
+                        }
+                        // 收藏页第二入口（收藏页与NAS文件管理 T8，设计 §5.5）：常规态恒可见
+                        // （兜住空态发现性；收藏是跨源能力，Jellyfin/LOCAL 源同样显示）——
+                        // 多选/搜索态走各自顶栏自然不出现，与既有三态行为一致
+                        IconButton(onClick = onOpenFavorites, Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.Star, stringResource(R.string.fav_title), Modifier.size(24.dp), tint = NvColors.TextPrimary)
                         }
                     },
                 ),

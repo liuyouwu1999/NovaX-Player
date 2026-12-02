@@ -174,6 +174,8 @@ fun FilesScreen(
     // 2026-09-15 用户需求：文件夹内播放支持上/下切换 —— 播放时把当前目录（当前排序/过滤后的
     // 可见列表）里的视频按序传给播放器。(url, 同目录视频 url 列表, 本次点击的下标)
     onPlayInFolder: (String, List<String>, Int) -> Unit = { url, _, _ -> onPlay(url) },
+    // 收藏页与NAS文件管理 T8（设计 §5.5）：文件页顶栏星标 → 收藏页全屏路由（第二入口）
+    onOpenFavorites: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vm: FilesViewModel = viewModel(factory = FilesViewModel.factory(context.applicationContext))
@@ -263,6 +265,7 @@ fun FilesScreen(
             // 2026-10-19 用户裁定：左上角箭头 = 上一级页面（关浏览器回源列表），不是上一级文件夹；
             // 文件上一级由系统返回键（filesInTabBack → onBrowserBack）承接
             onBack = vm::closeBrowser,
+            onOpenFavorites = onOpenFavorites,
         )
     } else {
         SourceListScreen(

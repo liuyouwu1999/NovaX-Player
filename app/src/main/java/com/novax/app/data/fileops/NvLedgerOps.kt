@@ -26,6 +26,7 @@ import com.novax.app.data.privacy.NvPrivacyIndex
 import com.novax.app.data.privacy.NvSecureWipe
 import com.novax.app.data.scanner.ScanRoots
 import com.novax.app.player.NvHistoryDirect
+import com.novax.app.player.NvHistoryWriter
 import com.novax.app.player.PlaybackService
 import com.novax.app.player.SOFT_ROUTE_KEY_PREFIX
 import java.io.File
@@ -143,9 +144,24 @@ object NvLedgerOps {
      */
     fun playingKeyFromActiveSpec(): Pair<Long?, String>? {
         val spec = PlaybackService.activeSpec() ?: return null
-        val h = spec.history
-        if (h.path.isNotBlank()) return h.sourceId to h.path
-        return playingKeyOfSpecUrl(spec.videoUrl, spec.novaxSource)
+        return playingKeyOfHistoryOrUrl(spec.history, spec.videoUrl, spec.novaxSource)
+    }
+
+    /**
+     * 会话规格字段 → 账本键（history 主路径优先、URL 回落；纯函数可测，收藏页与NAS文件管理
+     * T8 抽取自 [playingKeyFromActiveSpec]，T4 复审 P3-1 移交项：spec.history 主路径此前无
+     * 直接单测锚，抽纯函数后本函数可 JVM 直测）。行为与抽取前逐行等价：
+     * - history.path 非空 → (history.sourceId, history.path) 精确键（mediaKeyOf 口径，起播
+     *   与通知栏切集都会重建）；
+     * - history 缺失/空路径 → 回落 [playingKeyOfSpecUrl]（NAS novax:// 键反解）。
+     */
+    internal fun playingKeyOfHistoryOrUrl(
+        history: NvHistoryWriter.Snapshot,
+        videoUrl: String,
+        source: SourceEntity?,
+    ): Pair<Long?, String>? {
+        if (history.path.isNotBlank()) return history.sourceId to history.path
+        return playingKeyOfSpecUrl(videoUrl, source)
     }
 
     /**

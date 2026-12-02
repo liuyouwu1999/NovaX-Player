@@ -905,7 +905,7 @@ class Thumbnailer(
         return std >= FRAME_MIN_STDDEV
     }
 
-    /** cacheDir/thumbs/{md5(sourceId:path)}.jpg */
+    /** cacheDir/thumbs/{md5(sourceId:"path:sizeBytes:mtimeMs")}.jpg（键含 size+mtime，内容变→重抽覆盖写） */
     internal fun thumbFile(item: MediaItemEntity): File =
         File(ThumbCache.thumbsDir(context), ThumbCache.hashKey(item.sourceId, "${item.path}:${item.sizeBytes}:${item.mtimeMs}") + ".jpg")
 
