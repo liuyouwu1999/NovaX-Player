@@ -203,6 +203,10 @@ internal fun NvMovePickerScreen(
         NvGlassBar(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             Column(
                 Modifier
+                    // 避让应用级悬浮底栏胶囊（T8 冒烟实锤：仅 navigationBarsPadding 时按钮
+                    // 与胶囊同带重叠，点击被 tab 吞掉且 FileBrowser 重建清空 entries ——
+                    // 用与全仓一致的 rememberNvGlassBottomPadding 抬到胶囊上方）
+                    .padding(bottom = com.novax.app.ui.glass.rememberNvGlassBottomPadding())
                     .navigationBarsPadding()
                     .padding(horizontal = NvSpacing.L, vertical = NvSpacing.S),
             ) {
