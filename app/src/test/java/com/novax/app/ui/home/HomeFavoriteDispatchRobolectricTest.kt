@@ -285,6 +285,64 @@ class HomeFavoriteDispatchRobolectricTest {
         }
     }
 
+    // ---------- HomeViewModel.favoriteTargetOf：长按菜单 kind 感知（T7 复审 P1-1 锚） ----------
+
+    /**
+     * 首页长按菜单「打开所在文件夹」必须按 kind 传 isFolder（T7 复审 P1-1：第三处调用点
+     * 曾漏 kind 导致文件夹收藏落到父目录）。本锚钉死 VM 包装层：FOLDER 收藏=目录本身全段
+     * （不 dropLast），文件收藏=父目录——调用方（HomeScreen 菜单）按
+     * `fav.kind == FavoriteEntity.KIND_FOLDER` 取值即得正确目标。
+     */
+    @Test
+    fun favoriteTargetOf_folderKind_fullBreadcrumb_fileKind_parent() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val db = MediaDb.get(app)
+        // LOCAL 分支按源根匹配截相对段（favoriteTargetOf :55-63）——须插入真实 LOCAL 源行
+        val sid = db.sourceDao().insert(
+            com.novax.app.data.db.SourceEntity(
+                type = com.novax.app.data.db.SourceType.LOCAL,
+                nickname = "movies",
+                shareOrPath = "/sdcard/Movies",
+            ),
+        )
+        val vm = HomeViewModel(app)
+        // state 用 WhileSubscribed(5_000) 门控——无订阅者时上游 combine（cachedSources
+        // 的更新点）不运行。先挂订阅者模拟生产 UI 行为，再等 sourceCount 就绪。
+        // （声明在 try 外：Kotlin try 块内局部变量对 finally 不可见）
+        val collector = launch { vm.state.collect {} }
+        try {
+            withTimeout(10_000) {
+                // cachedSources 随 combine 链刷新——用公开 state.sourceCount 做就绪信号
+                while (vm.state.value.sourceCount < 1) { delay(20) }
+            }
+            // 文件夹收藏：kind=FOLDER → 跳目录本身全段（不 dropLast）。
+            // LOCAL 收藏账本键 = (null, 绝对路径)（mediaKeyOf 口径）——favoriteTargetOf 走
+            // sourceId=null 的源根匹配分支，返回 Target(sid, 相对段)。
+            val folder = vm.favoriteTargetOf(
+                null, "/sdcard/Movies/合集",
+                isFolder = true,   // = fav.kind == FavoriteEntity.KIND_FOLDER 的取值
+            )!!
+            assertEquals("文件夹收藏=目录本身全段（不 dropLast）", listOf("合集"), folder.breadcrumb)
+            assertEquals("命中插入的 LOCAL 源", sid, folder.sourceId)
+            // 文件收藏：非 FOLDER → 父目录（既有口径回归护栏）
+            val file = vm.favoriteTargetOf(
+                null, "/sdcard/Movies/合集/a.mkv",
+                isFolder = false,  // = 非 FOLDER kind 的取值
+            )!!
+            assertEquals("文件收藏=父目录（既有口径回归护栏）", listOf("合集"), file.breadcrumb)
+            // 长按菜单传参形态的端到端等价：同一收藏行按 kind 取值落地正确目标
+            val folderFav = favRow(null, "/sdcard/Movies/合集", FavoriteEntity.KIND_FOLDER)
+            val byKind = vm.favoriteTargetOf(
+                folderFav.sourceId, folderFav.path,
+                folderFav.kind == com.novax.app.data.db.FavoriteEntity.KIND_FOLDER,
+            )!!
+            assertEquals(listOf("合集"), byKind.breadcrumb)
+        } finally {
+            collector.cancel()
+            vm.viewModelScope.cancel()
+        }
+    }
+
     /** 等待起播 Activity 入队（peek 不消费；轮询间泵主线程放行 viewModelScope 恢复段） */
     private suspend fun awaitStartedActivity(activity: android.app.Activity) {
         withTimeout(10_000) {

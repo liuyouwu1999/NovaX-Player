@@ -374,8 +374,12 @@ fun HomeScreen(
         val favoritedToast = stringResource(R.string.home_favorited_toast)
         val unfavoritedToast = stringResource(R.string.home_unfavorited_toast)
         NvBottomSheet(onDismiss = { sheetRealFav = null }) {
-            // 2026-10-13 首位；LOCAL 收藏存 (null, 绝对路径)，回配失败（源已删）→ 隐藏；onOpenFolder 未接线 → 隐藏（spec §3.2）
-            if (onOpenFolder != null) vm.folderTargetOf(fav.sourceId, fav.path)?.let { target ->
+            // 2026-10-13 首位；LOCAL 收藏存 (null, 绝对路径)，回配失败（源已删）→ 隐藏（spec §3.2）
+            // kind 感知（T7 复审 P1-1）：FOLDER 收藏跳目录本身（全段），文件收藏跳父目录——
+            // 与 rail 卡/收藏页同走 favoriteTargetOf 单点，长按菜单这处调用点不得漂移
+            if (onOpenFolder != null) vm.favoriteTargetOf(
+                fav.sourceId, fav.path, fav.kind == com.novax.app.data.db.FavoriteEntity.KIND_FOLDER,
+            )?.let { target ->
                 NvSheetListItem(stringResource(R.string.home_open_folder)) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     NvFilesDeepLink.put(target)

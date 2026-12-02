@@ -20,7 +20,10 @@ enum class HistoryWriteMode { SKIP, PLAIN, CIPHER }
 class NvPrivacyAccess private constructor(
     val db: MediaDb,
     private val cipher: NvPrivacyCipher,
-    scope: CoroutineScope,
+    // 收口为字段（收藏页与NAS文件管理 T7 复审 P2-1）：常驻观察 scope 原为纯构造参数（init
+    // 消费后即弃），测试缝无法取消——Robolectric 沙箱复位时旧收集器存活到进程结束，闭库后
+    // 在途发射可能抛未处理异常。仅字段化，生产行为零变化。
+    private val scope: CoroutineScope,
     private val unlockedIds: () -> Set<Long> = { emptySet() },  // Task 11 回填 NvPrivacySession::unlockedRuleIds
 ) {
     val index = NvPrivacyIndex(cipher)
