@@ -148,8 +148,15 @@ class FilesViewModelWriteOpsTest {
     @After
     fun tearDown() {
         vm.viewModelScope.cancel()
-        cipherOriginal?.let { NvFavoriteCipherTestSeam.restore(it) }
-        cipherOriginal = null
+        // 改名/移动/进目录会触发 viewModelScope 上发了不等结果的 DataStore 写入（账本键迁移、persistLastDir），
+        // 收尾必须排空，否则本进程该 DataStore 之后写入全部不返回（根因见 NvRoboDataStoreDrain）
+        try {
+            assertTrue("DataStore 写入未在收尾时排空", com.novax.app.NvRoboDataStoreDrain.drain(app))
+        } finally {
+            // 排空失败也要还原 cipher 测试缝，否则残留的 fake 会带进后面的用例类
+            cipherOriginal?.let { NvFavoriteCipherTestSeam.restore(it) }
+            cipherOriginal = null
+        }
     }
 
     // ---- 夹具 ----

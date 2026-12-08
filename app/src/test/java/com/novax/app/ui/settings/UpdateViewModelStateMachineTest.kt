@@ -222,6 +222,10 @@ class UpdateViewModelStateMachineTest {
      * ⚠ @Before 不要碰这个 DataStore：实测（2026-11-24）若对它的首次访问是 @Before 里的直接 edit
      * （此前没有任何 ViewModel 构造、没读过 data），updateData 永不返回（挂主线程事件循环与挂 IO 均复现），
      * 原因未查清；先构造过 ViewModel 则不复现。
+     * 2026-12-08 补记：「首次写入就不返回」的成因已查清，是前面的用例类在主线程上留下了发了不等结果的
+     * DataStore 写入，被 Robolectric 环境重置丢掉（机制与实验见 [com.novax.app.NvRoboDataStoreDrain]）。
+     * 漏点（ui.files 三个用例类）已在收尾排空。上面「先构造过 ViewModel 则不复现」的旧观察没有在新条件下
+     * 复核过，保留备查。
      */
     @Before
     fun setUp() {
@@ -229,6 +233,8 @@ class UpdateViewModelStateMachineTest {
         // 连续楔死（:261 断言超时，3s/15s 门限两轮放宽均无效；全部失败收敛同一形态），
         // 本机 Windows 从不复现——CI 环境跳过本类（AGENTS 挂账家族「DataStore 在途写入未排空
         // 楔死 Robolectric 测试进程」的 CI 形态），本地开发保留运行。
+        // 2026-12-08：成因已查清（[com.novax.app.NvRoboDataStoreDrain]），漏点已堵。CI 隔离先留着；
+        // 下次发版时把上面的 assumeFalse 去掉试跑一轮，绿了再彻底撤掉。
         org.junit.Assume.assumeFalse(System.getenv("CI") != null)
         Dispatchers.setMain(UnconfinedTestDispatcher())
         // 换源计时只在亮屏时进行：除熄屏专项用例外，一律按亮屏起步（不依赖 Robolectric 的缺省值）
@@ -244,7 +250,8 @@ class UpdateViewModelStateMachineTest {
      *    Robolectric 随即拆除测试环境，此后本进程对该 DataStore 的所有写入都不返回（表现为状态停在
      *    Downloading(0)、下一处 runBlocking 卡死；线程现场=主线程 parked、IO worker 全空闲、无未捕获异常）。
      *    2026-11-24 对照实验：不排空 7/7 卡死，排空 7/7 通过，与 resetMain 的先后无关。
-     *    备忘里「本类全量跑偶发红」的旧账多半也是它。属经验性缓解，成因未逐层查清（挂账）。
+     *    备忘里「本类全量跑偶发红」的旧账多半也是它。成因 2026-12-08 查清并堵住漏点，见
+     *    [com.novax.app.NvRoboDataStoreDrain] 的注释。
      * ③ Main dispatcher 复位（防跨测试类状态泄漏）。
      */
     @After

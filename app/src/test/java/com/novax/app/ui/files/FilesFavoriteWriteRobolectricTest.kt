@@ -80,7 +80,17 @@ class FilesFavoriteWriteRobolectricTest {
 
     @After
     fun tearDown() {
-        cipherOriginal?.let { NvFavoriteCipherTestSeam.restore(it) }
+        // 用例里的 FilesViewModel 可能留下 viewModelScope 上发了不等结果的 DataStore 写入，收尾必须排空，
+        // 否则本进程该 DataStore 之后写入全部不返回（根因见 NvRoboDataStoreDrain）
+        try {
+            org.junit.Assert.assertTrue(
+                "DataStore 写入未在收尾时排空",
+                com.novax.app.NvRoboDataStoreDrain.drain(ApplicationProvider.getApplicationContext()),
+            )
+        } finally {
+            // 排空失败也要还原 cipher 测试缝，否则残留的 fake 会带进后面的用例类
+            cipherOriginal?.let { NvFavoriteCipherTestSeam.restore(it) }
+        }
     }
 
     /** 主 Looper 消息泵：viewModelScope 恢复段与 Toast 都排在暂停主 Looper 上，轮询间逐轮放行 */

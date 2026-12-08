@@ -78,6 +78,9 @@ class FilesViewModelMovePickerTest {
     @After
     fun tearDown() {
         vm.viewModelScope.cancel()
+        // 进目录会触发 persistLastDir（viewModelScope 上发了不等结果的 novaxUiPrefs 写入），收尾必须排空，
+        // 否则本进程该 DataStore 之后写入全部不返回（根因见 NvRoboDataStoreDrain）
+        assertTrue("novaxUiPrefs 写入未在收尾时排空", com.novax.app.NvRoboDataStoreDrain.drain(app))
     }
 
     /** 主 Looper 消息泵：viewModelScope 恢复段排在暂停主 Looper 上，轮询间逐轮放行 */
