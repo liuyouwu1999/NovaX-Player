@@ -3,7 +3,11 @@ package com.novax.app.data.update
 /** spec §2.1 契约 3：```changelog 围栏 → 去 Markdown 回退 → 空列表，三级降级 */
 object NvChangelogExtractor {
 
-    fun extract(body: String?, limit: Int = 12): List<String> {
+    // 2026-12-08：弹窗说明上限 12 → 5 条。条数只管观感（弹窗说明区已可滚动、按钮固定，再多也不挤）；
+    // 5 条与 RELEASE.md「发布说明写短」标准同数——照标准写的发布页在弹窗里全量显示，写超了才折叠
+    const val DEFAULT_LIMIT = 5
+
+    fun extract(body: String?, limit: Int = DEFAULT_LIMIT): List<String> {
         if (body.isNullOrBlank()) return emptyList()
         fenceBlock(body)?.let { return it.take(limit) }
         return stripMarkdown(body).take(limit)

@@ -313,6 +313,11 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    // 2026-12-08 更新弹窗界面级回归测试（NvUpdateDialogTest，本仓首个 Compose 界面测试）：Robolectric 上
+    // 真实渲染弹窗，断言「动作按钮完整落在弹窗内且点击有反应」。ui-test-manifest 提供 createComposeRule
+    // 所需宿主 Activity 的清单声明——只进 debug 变体（dev 走自己的 dev* 依赖配置），零 release 影响。
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     // Liquid Glass Stage0（Task0）：Haze 2.0.1（haze 核心 + blur 后端 + glass 折射样式）
     implementation("dev.chrisbanes.haze:haze:2.0.1")

@@ -9,16 +9,18 @@ class NvChangelogExtractorTest {
         val body = "# t\n```changelog\n新增多语言\n新增检查更新\n```\n正文应被忽略"
         assertEquals(listOf("新增多语言", "新增检查更新"), NvChangelogExtractor.extract(body))
     }
-    @Test fun `围栏缺失回退去Markdown前12行`() {
+    @Test fun `围栏缺失回退去Markdown`() {
         // 2026-10-26：标题行（#/##）整行丢弃——弹窗自带标题，H1 重复 H2 是组织噪音
         val body = "# 标题\n- 第一条\n|表格|行|\n[链接文本](https://x.y)\n`代码`\n\n尾行"
-        val out = NvChangelogExtractor.extract(body, limit = 12)
+        val out = NvChangelogExtractor.extract(body)
         assertEquals(listOf("第一条", "链接文本", "代码", "尾行"), out)
     }
     @Test fun `超限截断`() {
+        // 2026-12-08 上限 12 → 5（与 RELEASE.md「发布说明写短」标准同数，见 NvChangelogExtractor.DEFAULT_LIMIT）
         val body = (1..20).joinToString("\n") { "L$it" }
-        assertEquals(12, NvChangelogExtractor.extract(body).size)
-        assertEquals("L12", NvChangelogExtractor.extract(body).last())
+        assertEquals(5, NvChangelogExtractor.DEFAULT_LIMIT)
+        assertEquals(5, NvChangelogExtractor.extract(body).size)
+        assertEquals("L5", NvChangelogExtractor.extract(body).last())
     }
     @Test fun `null与空与围栏内空行`() {
         assertTrue(NvChangelogExtractor.extract(null).isEmpty())
