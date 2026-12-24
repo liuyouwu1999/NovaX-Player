@@ -35,6 +35,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -115,6 +116,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -123,6 +126,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -1723,12 +1734,45 @@ fun PlayerScreen(
         ).show()
     }
 
+    // 接键盘的播放快捷键（2026-12-24，参照 iPad 版；按键表见 NvKeyShortcuts）。根节点持有焦点，
+    // 按键沿焦点链冒泡到这里处理：播放页里没有文本输入框；有焦点的按钮会先消费自己的
+    // 空格/回车（= 点它），其余键落到这里。方向键在这里被消费去做快进快退，不再承担
+    // 控件间的焦点导航。进组合即取焦点（触摸点击不抢焦点，根节点一直在焦点链上）
+    val keyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+    fun handlePlayerKey(e: KeyEvent): Boolean {
+        if (e.type != KeyEventType.KeyDown) return false
+        val action = NvKeyShortcuts.actionOf(e.key, e.isCtrlPressed, e.isMetaPressed, e.isAltPressed) ?: return false
+        if (e.nativeKeyEvent.repeatCount > 0 && !NvKeyShortcuts.acceptsRepeat(action)) return true
+        val skipMs = (playerPrefs?.get(KEY_DOUBLE_TAP_SEC) ?: DEFAULT_DOUBLE_TAP_SEC) * 1000L
+        when (action) {
+            PlayerKeyAction.PLAY_PAUSE -> togglePlayViaEngine(onReplayFromEnd)
+            PlayerKeyAction.SEEK_BACK -> seekViaEngine(-skipMs, false)
+            PlayerKeyAction.SEEK_FORWARD -> seekViaEngine(skipMs, false)
+            PlayerKeyAction.SPEED_DOWN -> applyPickedSpeed(nvSpeedStep(speed, -0.1f))
+            PlayerKeyAction.SPEED_UP -> applyPickedSpeed(nvSpeedStep(speed, 0.1f))
+            PlayerKeyAction.SPEED_RESET -> applyPickedSpeed(1f)
+            PlayerKeyAction.CYCLE_ASPECT -> {
+                // 与比例面板手选同口径（画面比例记忆：手选即持久化，下次进播放器恢复）
+                aspect = AspectMode.entries[(aspect.ordinal + 1) % AspectMode.entries.size]
+                aspectTouched = true
+                uiScope.launch { runCatching { context.putPlayerPref(KEY_ASPECT_MODE, aspect.name) } }
+            }
+            PlayerKeyAction.ESCAPE -> if (sheet != null) sheet = null else onBack()
+        }
+        controlsTick++
+        return true
+    }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
             .onSizeChanged { screenSizePx = it.width.toFloat() to it.height.toFloat() }
-            .pointerInput(Unit) { detectPlayerGestures(gestureEvents) },
+            .pointerInput(Unit) { detectPlayerGestures(gestureEvents) }
+            .focusRequester(keyFocus)
+            .onKeyEvent { handlePlayerKey(it) }
+            .focusable(),
     ) {
         // Liquid Glass（decisions.md §4.5 Task 10 修订）：source 挂「视频+字幕」包裹容器——
         // VideoSurface（内含 surface 容器与 SubtitleView 两个 AndroidView）整体包进全屏 Box 挂

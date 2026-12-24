@@ -29,6 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -83,10 +84,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -567,7 +578,18 @@ class RmvbPlayerActivity : ComponentActivity() {
                 // Liquid Glass（spec §6）：播放器域独立 HazeState——与主播放器各自独立组合树、
                 // env 各自下发（decisions §4.5：source 挂视频包裹容器，控制条/弹窗面板做兄弟）
                 com.novax.app.ui.glass.LocalNvGlassEnvProviding {
-                    RmvbScreen()
+                    // 接键盘的播放快捷键（2026-12-24，主播放器 PlayerScreen 同口径；按键表见
+                    // NvKeyShortcuts）：透明根节点持有焦点收按键（本页无文本输入框）
+                    val keyFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+                    Box(
+                        Modifier
+                            .focusRequester(keyFocus)
+                            .onKeyEvent { e -> e.type == KeyEventType.KeyDown && handlePlayerKey(e) }
+                            .focusable(),
+                    ) {
+                        RmvbScreen()
+                    }
                     if (uiMeteredPrompt) {
                         com.novax.app.ui.components.NvMeteredConfirmDialog(
                             remindDisabledChecked = uiMeteredRemindChecked,
@@ -3617,6 +3639,43 @@ class RmvbPlayerActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (NvVolumeKeys.isVolumeKey(keyCode)) return true
         return super.onKeyUp(keyCode, event)
+    }
+
+    /**
+     * 接键盘的播放快捷键（2026-12-24，参照 iPad 版；按键表见 NvKeyShortcuts，主播放器同口径）：
+     * 动作接本页既有函数。Esc = 先关任意打开的面板，没有面板时退出播放器。
+     */
+    private fun handlePlayerKey(e: ComposeKeyEvent): Boolean {
+        val action = NvKeyShortcuts.actionOf(e.key, e.isCtrlPressed, e.isMetaPressed, e.isAltPressed) ?: return false
+        if (e.nativeKeyEvent.repeatCount > 0 && !NvKeyShortcuts.acceptsRepeat(action)) return true
+        val skipMs = uiSkipSec * 1000L
+        when (action) {
+            PlayerKeyAction.PLAY_PAUSE -> {
+                val mp = vlcPlayer
+                if (mp?.isPlaying == true) mp.pause() else mp?.play()
+            }
+            PlayerKeyAction.SEEK_BACK -> skip(-skipMs)
+            PlayerKeyAction.SEEK_FORWARD -> skip(skipMs)
+            PlayerKeyAction.SPEED_DOWN -> applyPickedSpeed(nvSpeedStep(uiSpeed, -0.1f))
+            PlayerKeyAction.SPEED_UP -> applyPickedSpeed(nvSpeedStep(uiSpeed, 0.1f))
+            PlayerKeyAction.SPEED_RESET -> applyPickedSpeed(1f)
+            PlayerKeyAction.CYCLE_ASPECT -> cycleAspect()
+            PlayerKeyAction.ESCAPE -> {
+                if (uiShowSpeedSheet || uiShowSubSheet || uiShowAudioSheet || uiShowInfoSheet ||
+                    uiShowMoreSheet || uiQuickMenuOpen
+                ) {
+                    uiShowSpeedSheet = false
+                    uiShowSubSheet = false
+                    uiShowAudioSheet = false
+                    uiShowInfoSheet = false
+                    uiShowMoreSheet = false
+                    uiQuickMenuOpen = false
+                } else {
+                    finish()
+                }
+            }
+        }
+        return true
     }
 
     /** 2026-09-19 方向漂移根治兜底：回前台重申朝向（锁定→钉死朝向，未锁→按方向模式） */
