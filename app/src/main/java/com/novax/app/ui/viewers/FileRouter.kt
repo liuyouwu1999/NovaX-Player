@@ -22,8 +22,10 @@ object NvFileRouter {
     //（旧常量名保留=既有引用面零改动；一致性由 MediaExtensionsTest 钉死）
     val VIDEO_EXTS get() = com.novax.app.data.playback.MediaExtensions.VIDEO
     val IMAGE_EXTS get() = com.novax.app.data.playback.MediaExtensions.IMAGE
+    // 2026-12-24：smi/sami 是纯文本字幕，补进文本表按文本预览（此前落 UNKNOWN 只能外发）。
+    // sub 多数是二进制、idx 只是图形字幕的索引，有意不收（按文本打开是乱码或无用的索引）
     val TEXT_EXTS = setOf(
-        "txt", "log", "md", "srt", "ass", "ssa", "vtt", "ini", "conf", "json", "xml", "csv",
+        "txt", "log", "md", "srt", "ass", "ssa", "vtt", "smi", "sami", "ini", "conf", "json", "xml", "csv",
     )
 
     /** 音频扩展名：委托 MediaExtensions（2026-10-26 补全史见权威表 kdoc） */

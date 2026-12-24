@@ -37,8 +37,19 @@ class NvFileRouterTest {
     // ---- 文本（含字幕特判：srt/ass/ssa/vtt 直接点开按 TEXT 预览）----
     @Test
     fun `text extensions route to TEXT`() {
-        listOf("txt", "log", "md", "srt", "ass", "ssa", "vtt", "ini", "conf", "json", "xml", "csv").forEach { ext ->
+        listOf(
+            "txt", "log", "md", "srt", "ass", "ssa", "vtt", "smi", "sami",
+            "ini", "conf", "json", "xml", "csv",
+        ).forEach { ext ->
             assertEquals(".$ext 应为 TEXT", NvFileRouter.Kind.TEXT, NvFileRouter.kindOf("notes.$ext"))
+        }
+    }
+
+    // ---- 2026-12-24：sub/idx 有意不按文本打开（二进制字幕 / 图形字幕索引），维持 UNKNOWN ----
+    @Test
+    fun `binary subtitle sidecars stay UNKNOWN`() {
+        listOf("sub", "idx").forEach { ext ->
+            assertEquals(".$ext 应为 UNKNOWN", NvFileRouter.Kind.UNKNOWN, NvFileRouter.kindOf("movie.$ext"))
         }
     }
 
