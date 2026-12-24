@@ -2,7 +2,7 @@
 <!-- 진단 로그 내보내기（한국어）；2026-12-24 -->
 <resources>
     <string name="settings_export_diagnostics">진단 로그 내보내기</string>
-    <string name="settings_diag_desc">앱 버전, 설정 내용, 몇 가지 개수를 담은 텍스트 파일을 만듭니다. 서버 주소나 파일 경로는 포함되지 않습니다.</string>
+    <string name="settings_diag_desc">앱 버전, 기기 모델과 OS 버전, 설정 내용, 몇 가지 개수를 담은 텍스트 파일을 만듭니다. 서버 주소나 파일 경로는 포함되지 않습니다.</string>
     <string name="settings_diag_share">진단 로그 공유</string>
     <string name="settings_diag_failed">진단 파일을 만들지 못했습니다</string>
 </resources>

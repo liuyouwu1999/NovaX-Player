@@ -88,7 +88,7 @@
 
     <!-- Selection bar -->
     <string name="files_play_selected">Play selected</string>
-    <string name="files_no_playable_video">No playable videos in the selection</string>
+    <string name="files_no_playable_video">No playable videos or audio files in the selection</string>
     <string name="files_add_favorite">Add to favorites</string>
     <string name="files_remove_favorite">Remove from favorites</string>
     <string name="files_exclude_from_library">Exclude from media library</string>

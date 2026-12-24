@@ -87,7 +87,7 @@
 
     <!-- 多选栏 -->
     <string name="files_play_selected">播放选中</string>
-    <string name="files_no_playable_video">选中项中没有可播放的视频</string>
+    <string name="files_no_playable_video">选中项中没有可播放的视频或音频</string>
     <string name="files_add_favorite">加入收藏</string>
     <string name="files_remove_favorite">取消收藏</string>
     <string name="files_exclude_from_library">排除出媒体库</string>

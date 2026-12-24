@@ -2,7 +2,7 @@
 <!-- 診断ログ書き出し（日本語）；2026-12-24 -->
 <resources>
     <string name="settings_export_diagnostics">診断ログを書き出す</string>
-    <string name="settings_diag_desc">アプリのバージョン、設定内容、いくつかの件数を書き出したテキストファイルを作ります。サーバーのアドレスやファイルのパスは含まれません。</string>
+    <string name="settings_diag_desc">アプリのバージョン、端末の機種と OS のバージョン、設定内容、いくつかの件数を書き出したテキストファイルを作ります。サーバーのアドレスやファイルのパスは含まれません。</string>
     <string name="settings_diag_share">診断ログを共有</string>
     <string name="settings_diag_failed">診断ファイルを作成できませんでした</string>
 </resources>

@@ -2,7 +2,7 @@
 <!-- 诊断导出（简中）；2026-12-24「导出诊断日志」 -->
 <resources>
     <string name="settings_export_diagnostics">导出诊断日志</string>
-    <string name="settings_diag_desc">生成一个文本文件，内容有应用版本、设置项和几组数量。不含服务器地址，也不含文件路径。</string>
+    <string name="settings_diag_desc">生成一个文本文件，内容有应用版本、设备型号和系统版本、设置项和几组数量。不含服务器地址，也不含文件路径。</string>
     <string name="settings_diag_share">分享诊断日志</string>
     <string name="settings_diag_failed">诊断文件没有生成出来</string>
 </resources>

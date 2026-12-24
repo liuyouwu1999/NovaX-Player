@@ -114,9 +114,6 @@ object NvDiagReport {
         Slot("novax_update_skipped_tag", Kind.STR, versionShape = true),
     )
 
-    /** 白名单键名集合（采集端调试用；渲染只按 [WHITELIST] 顺序遍历） */
-    val whitelistedKeys: Set<String> = WHITELIST.map { it.key }.toSet()
-
     /** 版本 tag 字形（v1.0.0.27）：字符集收死，防止用户数据形态的字符串钻进来 */
     private val versionTag = Regex("^v[0-9.]+\$")
 

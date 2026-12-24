@@ -2,7 +2,7 @@
 <!-- 診斷匯出（繁中）；2026-12-24「匯出診斷記錄」 -->
 <resources>
     <string name="settings_export_diagnostics">匯出診斷記錄</string>
-    <string name="settings_diag_desc">產生一個文字檔，內容有應用版本、設定項目和幾組數量。不含伺服器位址，也不含檔案路徑。</string>
+    <string name="settings_diag_desc">產生一個文字檔，內容有應用版本、裝置型號和系統版本、設定項目和幾組數量。不含伺服器位址，也不含檔案路徑。</string>
     <string name="settings_diag_share">分享診斷記錄</string>
     <string name="settings_diag_failed">診斷檔案沒有產生出來</string>
 </resources>

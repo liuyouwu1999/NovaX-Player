@@ -2,7 +2,7 @@
 <!-- diagnostics export domain (English default); 2026-12-24「导出诊断日志」 -->
 <resources>
     <string name="settings_export_diagnostics">Export diagnostics</string>
-    <string name="settings_diag_desc">Creates a text file with the app version, your settings and a few counts. No server addresses and no file paths.</string>
+    <string name="settings_diag_desc">Creates a text file with the app version, your device model and system version, your settings and a few counts. No server addresses and no file paths.</string>
     <string name="settings_diag_share">Share diagnostics</string>
     <string name="settings_diag_failed">Could not create the diagnostics file</string>
 </resources>

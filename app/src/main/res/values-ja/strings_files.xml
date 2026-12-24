@@ -87,7 +87,7 @@
 
     <!-- 複数選択バー -->
     <string name="files_play_selected">選択を再生</string>
-    <string name="files_no_playable_video">選択項目に再生できる動画がありません</string>
+    <string name="files_no_playable_video">選択項目に再生できる動画や音声がありません</string>
     <string name="files_add_favorite">お気に入りに追加</string>
     <string name="files_remove_favorite">お気に入りから削除</string>
     <string name="files_exclude_from_library">ライブラリから除外</string>

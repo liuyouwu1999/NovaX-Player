@@ -87,7 +87,7 @@
 
     <!-- 다중 선택 바 -->
     <string name="files_play_selected">선택 항목 재생</string>
-    <string name="files_no_playable_video">선택 항목에 재생 가능한 동영상이 없습니다</string>
+    <string name="files_no_playable_video">선택 항목에 재생 가능한 동영상이나 오디오가 없습니다</string>
     <string name="files_add_favorite">즐겨찾기에 추가</string>
     <string name="files_remove_favorite">즐겨찾기에서 제거</string>
     <string name="files_exclude_from_library">미디어 라이브러리에서 제외</string>
