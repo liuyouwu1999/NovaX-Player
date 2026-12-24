@@ -59,6 +59,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Delete
@@ -726,6 +727,11 @@ internal fun FileBrowserScreen(
                 onBack = onBack,
                 actions = listOf(
                     {
+                        // 2026-12-24（参照 iPad 版）：顶栏常驻「多选」入口——此前只有长按菜单一条路，
+                        // 不长按不知道有这个功能。进多选不预选任何条目
+                        IconButton(onClick = vm::enterSelectionModeEmptySelection, Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.CheckBox, stringResource(R.string.files_multi_select), Modifier.size(24.dp), tint = NvColors.TextPrimary)
+                        }
                         IconButton(onClick = { showToolsSheet = true }, Modifier.size(48.dp)) {
                             Icon(Icons.Outlined.MoreVert, stringResource(R.string.files_cd_filter_sort), Modifier.size(24.dp), tint = NvColors.TextPrimary)
                         }
