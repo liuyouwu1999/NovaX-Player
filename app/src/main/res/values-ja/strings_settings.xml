@@ -53,13 +53,13 @@
     <string name="settings_swipe_seek_step" formatted="false">スワイプ早送り幅（全体の%、デフォルト10）</string>
     <string name="settings_precise_seek">正確なシーク</string>
     <string name="settings_precise_seek_desc">字幕のフレーム合わせ用。再生開始がやや遅くなります</string>
-    <string name="settings_av_offset">音ズレ調整（次回の再生から適用）</string>
-    <string name="settings_av_offset_desc">音が映像より遅い場合は負の値、先に鳴る場合は正の値</string>
-    <string name="settings_buffer_level">ネットワーク先読みバッファ（次回の再生から適用）</string>
+    <string name="settings_av_offset">音ズレ調整</string>
+    <string name="settings_av_offset_desc">音が映像より遅い場合は負の値、先に鳴る場合は正の値（次回の再生から適用）</string>
+    <string name="settings_buffer_level">ネットワーク先読みバッファ</string>
     <string name="settings_buffer_low">低</string>
     <string name="settings_buffer_medium">中</string>
     <string name="settings_buffer_high">高</string>
-    <string name="settings_buffer_level_desc">先読み時間: 低 15s · 中 デフォルト · 高 120s</string>
+    <string name="settings_buffer_level_desc">先読み時間: 低 15s · 中 デフォルト · 高 120s（次回の再生から適用）</string>
     <string name="settings_mute_above_2x">3x 以上で自動ミュート</string>
     <string name="settings_mute_above_2x_desc">長押し 3x と倍速メニューの 3x の間はミュートします</string>
     <string name="settings_decoder_policy">デコーダー戦略</string>

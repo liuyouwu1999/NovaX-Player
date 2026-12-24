@@ -53,13 +53,13 @@
     <string name="settings_swipe_seek_step" formatted="false">Swipe seek step (% of duration, default 10)</string>
     <string name="settings_precise_seek">Precise seeking</string>
     <string name="settings_precise_seek_desc">Frame-accurate seeking for subtitle alignment; startup is slightly slower</string>
-    <string name="settings_av_offset">A/V offset (applies on next playback)</string>
-    <string name="settings_av_offset_desc">Negative if audio lags the video; positive if audio leads</string>
-    <string name="settings_buffer_level">Network pre-read buffer (applies on next playback)</string>
+    <string name="settings_av_offset">A/V offset</string>
+    <string name="settings_av_offset_desc">Negative if audio lags the video; positive if audio leads (applies on next playback)</string>
+    <string name="settings_buffer_level">Network pre-read buffer</string>
     <string name="settings_buffer_low">Low</string>
     <string name="settings_buffer_medium">Medium</string>
     <string name="settings_buffer_high">High</string>
-    <string name="settings_buffer_level_desc">Pre-read duration: Low 15s · Medium default · High 120s</string>
+    <string name="settings_buffer_level_desc">Pre-read duration: Low 15s · Medium default · High 120s (applies on next playback)</string>
     <string name="settings_mute_above_2x">Auto-mute at 3x and above</string>
     <string name="settings_mute_above_2x_desc">Muted during long-press 3x and the 3x preset in the speed menu</string>
     <string name="settings_decoder_policy">Decoder strategy</string>

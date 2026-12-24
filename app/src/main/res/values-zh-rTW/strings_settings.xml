@@ -53,13 +53,13 @@
     <string name="settings_swipe_seek_step" formatted="false">滑動快進步長（整屏%，預設10）</string>
     <string name="settings_precise_seek">精確跳轉</string>
     <string name="settings_precise_seek_desc">逐幀對齊字幕用，起播略慢</string>
-    <string name="settings_av_offset">音畫偏移（下次播放生效）</string>
-    <string name="settings_av_offset_desc">聲音比畫面晚選負值；聲音先響選正值</string>
-    <string name="settings_buffer_level">網路預讀緩衝（下次播放生效）</string>
+    <string name="settings_av_offset">音畫偏移</string>
+    <string name="settings_av_offset_desc">聲音比畫面晚選負值；聲音先響選正值（下次播放生效）</string>
+    <string name="settings_buffer_level">網路預讀緩衝</string>
     <string name="settings_buffer_low">低</string>
     <string name="settings_buffer_medium">中</string>
     <string name="settings_buffer_high">高</string>
-    <string name="settings_buffer_level_desc">預讀時長：低 15s · 中 預設 · 高 120s</string>
+    <string name="settings_buffer_level_desc">預讀時長：低 15s · 中 預設 · 高 120s（下次播放生效）</string>
     <string name="settings_mute_above_2x">3x 及以上自動靜音</string>
     <string name="settings_mute_above_2x_desc">長按 3x 與倍速選單 3x 檔期間靜音</string>
     <string name="settings_decoder_policy">解碼器策略</string>
