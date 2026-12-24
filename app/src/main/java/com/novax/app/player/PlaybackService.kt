@@ -289,6 +289,8 @@ class PlaybackService : MediaSessionService() {
         // Wi-Fi 起播切蜂窝后的基线刷成 true，未确认的计量播放从此漏拦（评审一轮 P1-1）
         if (refreshBaseline) {
             playbackStartMetered = NvMeteredGuard.isMeteredNetwork(applicationContext)
+            // 本项的切计量自动暂停记录随基线一起清零（换下一项后重新判定，2026-12-24）
+            meteredAutoPausedForItem = false
         }
         // session 先切到新 player 再释放旧引擎（MediaSession.setPlayer 支持热切换，controller 无感）
         currentSpec = spec
@@ -1202,6 +1204,10 @@ class PlaybackService : MediaSessionService() {
      *  只由 startPlaybackInternal 创建，读取前必有同会话快照，默认值实际不可达。 */
     private var playbackStartMetered: Boolean = false
 
+    /** 本播放项是否已因切计量自动暂停过（2026-12-24）：用户按播放继续后本项不再因网络暂停；
+     *  随基线刷新（新目标装载）清零。裁决见 [NvMeteredGuard.shouldAutoPauseForMetered] */
+    private var meteredAutoPausedForItem: Boolean = false
+
     private fun registerMeteredWatch() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
             ?: return
@@ -1243,7 +1249,10 @@ class PlaybackService : MediaSessionService() {
             // 不拦。RMVB 页同口径修复见 RmvbPlayerActivity.onActiveNetworkMaybeMetered
             val consuming = eng.player.playWhenReady &&
                 (eng.player.playbackState == Player.STATE_BUFFERING || eng.player.playbackState == Player.STATE_READY)
-            if (remote && !playbackStartMetered && consuming) {
+            // 2026-12-24：本项已自动暂停过就不再拦——用户按播放继续即是知情选择，蜂窝下能力
+            // 回调反复触发不应反复暂停（裁决收敛 NvMeteredGuard.shouldAutoPauseForMetered）
+            if (NvMeteredGuard.shouldAutoPauseForMetered(remote, playbackStartMetered, consuming, meteredAutoPausedForItem)) {
+                meteredAutoPausedForItem = true
                 eng.player.pause()
                 Log.d("NvPerf", "metered network switch -> auto pause ${spec.videoUrl}")
                 Toast.makeText(

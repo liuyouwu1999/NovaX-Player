@@ -320,6 +320,9 @@ class RmvbPlayerActivity : ComponentActivity() {
     /** 本次 playback 会话起播瞬间活动网络是否计量（spec §4.2，与 PlaybackService 同语义）。
      *  四条装载链全部有闸门背书，openAndPlay 开头无条件重快照；默认 false 宁拦勿放。 */
     private var playbackStartMetered: Boolean = false
+
+    /** 本项已因切计量自动暂停过则不再拦（2026-12-24，与 PlaybackService 同语义），随基线刷新清零 */
+    private var meteredAutoPausedForItem: Boolean = false
     private var uiPositionMs by mutableLongStateOf(0L)
     private var uiDurationMs by mutableLongStateOf(0L)
     private var uiSeekPreviewMs by mutableLongStateOf(Long.MIN_VALUE)   // MIN_VALUE = 无预览
@@ -692,7 +695,8 @@ class RmvbPlayerActivity : ComponentActivity() {
             // network-caching 灌数据的窗口（代理已在经 SMB 拉流）uiPlaying=false，计量切换静默
             // 漏拦。uiBuffering=true 即「正在灌」；Playing 后的 VLC 内部缓冲 uiPlaying 保持真，
             // 天然覆盖
-            if (remote && !playbackStartMetered && (uiPlaying || uiBuffering)) {
+            if (NvMeteredGuard.shouldAutoPauseForMetered(remote, playbackStartMetered, uiPlaying || uiBuffering, meteredAutoPausedForItem)) {
+                meteredAutoPausedForItem = true
                 runCatching { vlcPlayer?.pause() }
                 Log.d("NvRmvb", "metered network switch -> auto pause")
                 toast(getString(R.string.player_metered_paused_toast))
@@ -800,6 +804,7 @@ class RmvbPlayerActivity : ComponentActivity() {
         // 回调/advanceQueue/重试）全部有闸门背书，此处无条件快照即安全；与 3s 复核同源
         // 同 API，「起播时非计量、现在计量」的真迁移才拦
         playbackStartMetered = NvMeteredGuard.isMeteredNetwork(this)
+        meteredAutoPausedForItem = false   // 新目标装载：本项的切计量暂停记录清零（2026-12-24）
         uiBuffering = true
         // 起播看门狗（每次 openAndPlay 重挂；Event.Playing 置 everStarted 后到点自灭）
         startupWatchJob?.cancel()

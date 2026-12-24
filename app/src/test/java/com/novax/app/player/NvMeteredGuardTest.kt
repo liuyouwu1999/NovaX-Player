@@ -142,4 +142,20 @@ class NvMeteredGuardTest {
         assertTrue(NvMeteredGuard.needsConfirmation(MeteredRemindMode.SESSION_ONCE, sessionConfirmed = false))
         assertFalse(NvMeteredGuard.needsConfirmation(MeteredRemindMode.SESSION_ONCE, sessionConfirmed = true))
     }
+
+    // ---------------- 2026-12-24 播放中切计量的兜底暂停 ----------------
+
+    @Test
+    fun `切计量兜底暂停_四个条件同时成立才暂停`() {
+        assertTrue(NvMeteredGuard.shouldAutoPauseForMetered(remote = true, startMetered = false, consuming = true, alreadyPaused = false))
+        assertFalse(NvMeteredGuard.shouldAutoPauseForMetered(remote = false, startMetered = false, consuming = true, alreadyPaused = false)) // 本地源
+        assertFalse(NvMeteredGuard.shouldAutoPauseForMetered(remote = true, startMetered = true, consuming = true, alreadyPaused = false))  // 计量确认起播
+        assertFalse(NvMeteredGuard.shouldAutoPauseForMetered(remote = true, startMetered = false, consuming = false, alreadyPaused = false)) // 已暂停/播完
+    }
+
+    @Test
+    fun `切计量兜底暂停_本项已暂停过就不再暂停`() {
+        // 用户按播放继续后，蜂窝网络能力再变化不应再次暂停
+        assertFalse(NvMeteredGuard.shouldAutoPauseForMetered(remote = true, startMetered = false, consuming = true, alreadyPaused = true))
+    }
 }

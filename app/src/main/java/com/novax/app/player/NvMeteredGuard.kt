@@ -73,4 +73,17 @@ object NvMeteredGuard {
         MeteredRemindMode.EVERY -> true
         MeteredRemindMode.SESSION_ONCE -> !sessionConfirmed
     }
+
+    /**
+     * 播放中网络切计量的兜底暂停裁决（纯函数，2026-12-24；两个宿主的看门狗共用）。
+     * [alreadyPaused] = 本播放项已因切计量自动暂停过：用户按播放继续后，本项不再因网络
+     * 暂停——蜂窝下 onCapabilitiesChanged 会反复触发，此前每触发一次就再暂停一次。
+     * 换下一项（新目标装载刷新基线处）清零后重新判定。
+     */
+    fun shouldAutoPauseForMetered(
+        remote: Boolean,
+        startMetered: Boolean,
+        consuming: Boolean,
+        alreadyPaused: Boolean,
+    ): Boolean = remote && !startMetered && consuming && !alreadyPaused
 }
