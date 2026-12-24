@@ -116,6 +116,14 @@ val KEY_HALF_LOCK_ENABLED = booleanPreferencesKey("novax_half_lock_enabled")
 /** 控制层样式（classic/minimal/streaming，解析见 parseControlStyle；缺失回退 classic） */
 val KEY_CONTROL_STYLE = stringPreferencesKey("novax_control_style")
 
+/**
+ * 极简样式进度条在底部（2026-12-24 用户需求，参照 iPad 版），默认 false = 进度条在顶栏
+ * （rev5 nPlayer 1:1 口径不变）。开 = 极简档的进度条与按钮条上下对调：进度条挂底部、
+ * 按钮条挂顶部，⋯菜单随进度条改为贴其上缘上弹。仅 MINIMAL 档消费（主播放器与 RMVB
+ * 兜底页同口径），设置页只在极简档显示本开关。
+ */
+val KEY_MINIMAL_SEEK_BOTTOM = booleanPreferencesKey("novax_minimal_seek_bottom")
+
 // ---------------- 流量播放提醒三档（2026-10-11，spec §4.1） ----------------
 
 /** 档位落盘值常量（字符串键，惯例同 [KEY_DECODER]） */

@@ -39,6 +39,8 @@
     <!-- 플레이어 그룹 -->
     <string name="settings_default_speed">기본 배속</string>
     <string name="settings_control_style">컨트롤 스타일</string>
+    <string name="settings_minimal_seek_bottom">미니멀 탐색 막대를 아래로</string>
+    <string name="settings_minimal_seek_bottom_desc">켜면 미니멀 스타일의 탐색 막대가 아래로, 버튼 줄이 위로 이동합니다</string>
     <string name="settings_speed_fixed">고정 1x</string>
     <string name="settings_speed_remember">마지막 배속 기억</string>
     <string name="settings_long_press_seek">길게 눌러 빨리 감기</string>

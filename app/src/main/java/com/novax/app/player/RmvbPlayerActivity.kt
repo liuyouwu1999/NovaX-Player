@@ -387,6 +387,9 @@ class RmvbPlayerActivity : ComponentActivity() {
     /** T6 控制层样式（2026-11-15 spec §3）：novax_control_style，applyPrefs 一次性读入（本页其余
      *  键同口径，会话内不随设置页热更）；CLASSIC 兜底。MINIMAL=顶栏进度条+⋯菜单+无常驻层（§3.2 rev5） */
     private var uiControlStyle by mutableStateOf(NvControlStyle.CLASSIC)
+    /** 极简档「进度条在底部」开关（2026-12-24，KEY_MINIMAL_SEEK_BOTTOM，主侧 PlayerScreen 同口径）：
+     *  开 = 进度条与按钮条上下对调，⋯菜单随进度条上弹 */
+    private var uiMinimalSeekAtBottom by mutableStateOf(false)
     // R5（2026-11-18 rev5）蓝⋯精简「播放管理」菜单打开态（spec §5.1 rev5 契约扩展①，主侧
     // PlayerScreen quickMenuOpen 同款）：编排层持有（样式包不得自带影响编排层行为的业务状态）。
     // true 期间 keepControls 的 4s 隐藏 job 挂起（launch 体首行门控 + onToggleQuickMenu 打开路径
@@ -2794,7 +2797,13 @@ class RmvbPlayerActivity : ComponentActivity() {
                     when (uiControlStyle) {
                         // R5：不接 onDragStart——uiSeekPreviewMs 是手势 seek 的预览气泡，
                         // 与顶栏拖动互不相干（主侧收预览浮层的需求本页不存在）
-                        NvControlStyle.MINIMAL -> MinimalSeekTopBar(controlContract)
+                        // 2026-12-24 位置开关：开 = 顶部换成按钮条（进度条挂到底部，见下方底栏分支）
+                        NvControlStyle.MINIMAL ->
+                            if (uiMinimalSeekAtBottom) {
+                                MinimalBottomBar(controlContract, atTop = true)
+                            } else {
+                                MinimalSeekTopBar(controlContract)
+                            }
                         NvControlStyle.STREAMING -> StreamingTopBar(controlContract, hasCast = false)
                         else -> NvPlayerTopBar(
                             title = title,
@@ -2845,7 +2854,13 @@ class RmvbPlayerActivity : ComponentActivity() {
                 // T7 长视频风底栏（spec §3.3）= 贴底线（line 模式拖动加粗 thickenOnDrag）+ 单行底栏。
                 // 经典=ControlsBottom 直调零变化
                 when (uiControlStyle) {
-                    NvControlStyle.MINIMAL -> MinimalBottomBar(controlContract)
+                    // 2026-12-24 位置开关：开 = 进度条挂底部（本页无 band 机制，直接对调）
+                    NvControlStyle.MINIMAL ->
+                        if (uiMinimalSeekAtBottom) {
+                            MinimalSeekTopBar(controlContract, atBottom = true)
+                        } else {
+                            MinimalBottomBar(controlContract)
+                        }
                     NvControlStyle.STREAMING -> Column(
                         Modifier.fillMaxWidth(),
                     ) {
@@ -2908,7 +2923,8 @@ class RmvbPlayerActivity : ComponentActivity() {
                 uiQuickMenuOpen &&
                 uiControlsVisible && !uiLocked && uiError == null
             ) {
-                MinimalQuickMenu(controlContract, isRmvb = true)
+                // anchorBottom：进度条挂在底部时菜单贴其上缘上弹（2026-12-24 位置开关）
+                MinimalQuickMenu(controlContract, isRmvb = true, anchorBottom = uiMinimalSeekAtBottom)
             }
 
             // 手势 HUD（2026-09-20 与主播放器同步）：亮度左缘 / 音量右缘竖条（CenterStart/
@@ -3607,6 +3623,7 @@ class RmvbPlayerActivity : ComponentActivity() {
         uiHalfLockOn = p[KEY_HALF_LOCK_ENABLED] ?: true
         // T6：控制层样式（缺失/脏值回退 classic，spec §6 fail-safe）
         uiControlStyle = parseControlStyle(p[KEY_CONTROL_STYLE])
+        uiMinimalSeekAtBottom = p[KEY_MINIMAL_SEEK_BOTTOM] ?: false
     }
 
     private fun keepControls() {

@@ -82,6 +82,9 @@ import com.novax.app.ui.theme.NvColors
  * - 底栏（[MinimalBottomBar]）：七钮纯按钮黑条（窄幅五钮），**之下无任何进度条**（rev5
  *   唯一进度显示=顶栏）；窄幅去锁/比例的入口兜底=⋯菜单恒有锁行、比例收更多面板。
  * - **无常驻层**：控制层隐藏后画面完全干净（rev2 常驻层/rev4 贴底细线均作废）。
+ * - **位置开关（2026-12-24 用户需求，参照 iPad 版）**：设置「极简进度条在底部」打开时进度条与
+ *   按钮条上下对调（[MinimalSeekTopBar] 的 atBottom / [MinimalBottomBar] 的 atTop），⋯菜单随
+ *   进度条改为贴其上缘向上弹（[MinimalQuickMenu] 的 anchorBottom）；默认关 = 本节 rev5 口径不变。
  * - 状态与回调全部来自 [NvControlContract]（样式包不自带业务状态；quickMenuOpen 归编排层）。
  */
 
@@ -135,6 +138,15 @@ internal fun minimalFillWidthPx(progress: Float, barWidthPx: Float): Float =
 internal fun minimalDrawsFill(durationMs: Long): Boolean = durationMs > 0
 
 /**
+ * ⋯菜单贴底锚点的底部让位量（2026-12-24 位置开关）：进度条挂在底部时菜单改为贴进度条上缘
+ * 向上弹出——让位量 = 进度条自身的贴边让位（[nvMinimalTopOffsetOf]）+ 栏高
+ * （[MinimalSeekTopBarHeight]），菜单底边恰贴进度条顶边（与顶部锚点「菜单顶贴顶栏下缘」对称）。
+ * 纯函数 JVM 可测。
+ */
+internal fun minimalQuickMenuBottomOffsetOf(screenHeightDp: Int): androidx.compose.ui.unit.Dp =
+    nvMinimalTopOffsetOf(screenHeightDp) + MinimalSeekTopBarHeight
+
+/**
  * ⋯精简菜单行键（rev5 §3.2 MinimalQuickMenu，T1）：行式列表渲染顺序=声明序
  * （锁定/上一集/下一集/画中画/投屏/退出播放器，spec 布局口径；与底栏锁/上下集重复属
  * §5.5 更多面板冗余同先例的有意冗余）。
@@ -184,15 +196,20 @@ internal fun quickMenuRows(isRmvb: Boolean, hasCast: Boolean): List<QuickMenuRow
  *   两侧编排接线（T3/T4）已落地：主播放器/RMVB 兜底页 MINIMAL 宿主渐变恒不挂载。
  * - [onDragStart]：拖动开始钩子（可选，T3 接线收父层 seek 预览浮层用；NvChapterSlider
  *   onDragStart 同口径），默认 null 不影响编译。
+ * - [atBottom]（2026-12-24 位置开关）：true = 同一条栏挂在底部（进度条与按钮条上下对调）。
+ *   贴边让位量不变（屏高 7%），只是从加在顶部换成加在底部——让开系统手势导航的底部热区，
+ *   与贴顶时让开状态栏下拉区同理；条内内容与手势逐字不变。
  */
 @Composable
 internal fun MinimalSeekTopBar(
     c: NvControlContract,
     modifier: Modifier = Modifier,
     onDragStart: (() -> Unit)? = null,
+    atBottom: Boolean = false,
 ) {
     // 填充门控唯一口径（plan 复审锚）：消费 minimalDrawsFill 本体，组件不另写第二份判定
     val drawsFill = minimalDrawsFill(c.durationMs)
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     // 拖动 scrub 本地态：拖动中仅实时回显目标值（时间标签+填充跟随），不调引擎；
     // 松手 onSeek 提交并清 null（回显对齐经典 slider 现状，见 kdoc）
     var dragPositionMs by remember { mutableStateOf<Long?>(null) }
@@ -213,8 +230,12 @@ internal fun MinimalSeekTopBar(
             // 2026-11-19 用户反馈「进度条贴顶，拖动易拉下状态栏」：整体下移屏高 7%
             // （[nvMinimalTopOffsetOf]，用户拍板「大概的固定比例」——statusBarsPadding 在
             // vivo 沉浸式下实测不生效[hide 后 insets 上报不可靠]，改静态比例让位）；拖动/tap
-            // 热区随条下移，手势起点离开状态栏下拉冲突区；组件内改，主/RMVB 两挂载点自动生效
-            .padding(top = nvMinimalTopOffsetOf(androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp))
+            // 热区随条下移，手势起点离开状态栏下拉冲突区；组件内改，主/RMVB 两挂载点自动生效。
+            // 2026-12-24 位置开关：挂在底部时同样的让位量改加在下面（让开底部手势热区），上下对称
+            .padding(
+                top = if (atBottom) 0.dp else nvMinimalTopOffsetOf(screenH),
+                bottom = if (atBottom) nvMinimalTopOffsetOf(screenH) else 0.dp,
+            )
             // 2026-11-19 用户拍板「进度条不贴左右两边/靠近边边很难点到」：顶栏整体内移（悬浮条，
             // nPlayer 同款），左右各让 16dp——边缘区留给根手势层；pointerInput 挂在 padding 之后
             // =手势区=内移后的条（tap/drag 坐标系自洽）
@@ -343,10 +364,18 @@ internal fun MinimalSeekTopBar(
  * - 渲染条件由调用侧保证（quickMenuOpen && controlsShown 等价条件，T3/T4 接线）；**防自动
  *   隐藏归编排层**（契约 quickMenuOpen 门控）；组件内部不做可见性判断。组件根 Box 自带
  *   fillMaxSize（拦截层需全屏覆盖调用侧给的 Bounds）。
+ * - [anchorBottom]（2026-12-24 位置开关）：true = 进度条挂在底部，菜单改从进度条上缘向上弹出
+ *   （右下角对齐，底部让位见 [minimalQuickMenuBottomOffsetOf]），其余行为不变。
  */
 @Composable
-internal fun MinimalQuickMenu(c: NvControlContract, isRmvb: Boolean, modifier: Modifier = Modifier) {
+internal fun MinimalQuickMenu(
+    c: NvControlContract,
+    isRmvb: Boolean,
+    modifier: Modifier = Modifier,
+    anchorBottom: Boolean = false,
+) {
     val toggleQuickMenu by rememberUpdatedState(c.onToggleQuickMenu)
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     Box(modifier.fillMaxSize()) {
         // —— 菜单外全屏透明拦截层（先挂先画=在卡下层）——
         Box(
@@ -372,11 +401,19 @@ internal fun MinimalQuickMenu(c: NvControlContract, isRmvb: Boolean, modifier: M
         val exitLabel = stringResource(R.string.player_quick_exit)
         Column(
             Modifier
-                .align(Alignment.TopEnd)
+                // 2026-12-24 位置开关：进度条在底部时菜单贴其上缘上弹（右下角对齐）
+                .align(if (anchorBottom) Alignment.BottomEnd else Alignment.TopEnd)
                 // 与顶栏同步让位（顶栏下移屏高 7% 后，菜单 offset 参考仍从屏顶算起——
                 // 先加同款顶部 padding 再偏移顶栏高，菜单顶仍贴顶栏下缘）
-                .padding(top = nvMinimalTopOffsetOf(androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp))
-                .offset(y = MinimalSeekTopBarHeight)
+                .then(
+                    if (anchorBottom) {
+                        Modifier.padding(bottom = minimalQuickMenuBottomOffsetOf(screenH))
+                    } else {
+                        Modifier
+                            .padding(top = nvMinimalTopOffsetOf(screenH))
+                            .offset(y = MinimalSeekTopBarHeight)
+                    },
+                )
                 .width(220.dp)
                 .clip(NvShape.Dialog)
                 // 「更多」面板（NvPlayerPopup panelFill=Scrim）同款中透玻璃配方（2026-11-19
@@ -548,12 +585,17 @@ internal fun minimalBottomSlots(narrow: Boolean): List<MinimalSlot> =
  * - 上/下集**灰置不隐藏**（NvClusterButton enabled，nPlayer 一致口径）；锁=三态图标
  *   （LockSlot 同口径无 caption；rev5 左列锁移除后本钮+⋯菜单锁行=锁入口全集）；比例=开
  *   比例面板（onAspect）。
+ * - [atTop]（2026-12-24 位置开关）：true = 同一条按钮条挂在顶部（进度条与按钮条上下对调），
+ *   加与进度条贴顶时同款的让位量（屏高 7%）让开状态栏下拉区；条内内容不变。
  */
 @Composable
-internal fun MinimalBottomBar(c: NvControlContract, modifier: Modifier = Modifier) {
+internal fun MinimalBottomBar(c: NvControlContract, modifier: Modifier = Modifier, atTop: Boolean = false) {
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
+            // 2026-12-24 位置开关：挂在顶部时让开状态栏下拉区（与进度条贴顶时同款让位量）
+            .padding(top = if (atTop) nvMinimalTopOffsetOf(screenH) else 0.dp)
             // 2026-11-19 用户拍板「下面的按键条也不要贴边，视觉对称」：背景在 padding
             // 之前=条内移（horizontal [minimalBarInset] 动态 4.5% 屏宽）悬浮条 nPlayer 同款，与顶栏对称；
             // 两侧边缘区留给根手势层

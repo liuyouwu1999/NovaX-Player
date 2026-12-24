@@ -1816,6 +1816,10 @@ fun PlayerScreen(
         // 模式，缺失/脏值回退 classic）。契约 = 状态+回调从下方顶/底栏现有调用点平移——CLASSIC 分支
         // 不切契约（直调原组件，减小回归面），MINIMAL 分支消费（STREAMING 分支 T7 接）
         val controlStyle = parseControlStyle(playerPrefs?.get(KEY_CONTROL_STYLE))
+        // 2026-12-24 用户需求（参照 iPad 版）：极简档「进度条在底部」开关——开 = 进度条与按钮条
+        // 上下对调（下方顶/底栏分发点与⋯菜单锚点两处消费）；非极简档恒 false
+        val minimalSeekAtBottom = controlStyle == NvControlStyle.MINIMAL &&
+            (playerPrefs?.get(KEY_MINIMAL_SEEK_BOTTOM) ?: false)
         // R5 复位矩阵两路（spec 复审 P1-1 口径；锁定收层/全锁两路见 lockFromControls 与
         // 经典底栏 onLock 的同句复位）：
         // ①错误态——errorMessage 是渲染门控而非 controlsVisible 出口（错误态赋值点不动
@@ -1936,7 +1940,13 @@ fun PlayerScreen(
                 // T7 长视频风=图标簇平铺顶栏（投屏/字幕/音轨/更多，spec §3.3）——hasCast 对齐
                 // 经典档投屏键口径（playUrl 为 null 的极端入口藏键防死按钮，onCast 契约此时本就是 no-op）
                 when (controlStyle) {
-                    NvControlStyle.MINIMAL -> MinimalSeekTopBar(controlContract, onDragStart = { showSeekPreview = false })
+                    // 2026-12-24 位置开关：开 = 顶部换成按钮条（进度条挂到底部，见下方底栏分支）
+                    NvControlStyle.MINIMAL ->
+                        if (minimalSeekAtBottom) {
+                            MinimalBottomBar(controlContract, atTop = true)
+                        } else {
+                            MinimalSeekTopBar(controlContract, onDragStart = { showSeekPreview = false })
+                        }
                     NvControlStyle.STREAMING -> StreamingTopBar(controlContract, hasCast = playUrl != null)
                     else -> NvPlayerTopBar(
                         title = title,
@@ -2030,7 +2040,17 @@ fun PlayerScreen(
             when (controlStyle) {
                 NvControlStyle.MINIMAL -> {
                     SideEffect { controlsBandHeightPx = 0f }
-                    MinimalBottomBar(controlContract)   // R5-T4：背景组件自带，宿主 Box 承载退役
+                    // 2026-12-24 位置开关：开 = 进度条挂到底部。band 仍置零——与进度条贴顶同理：
+                    // 条自身的 tap/drag 检测先消费按下，父层手势状态机不参与（见 GestureEvents.controlsHeightPx）
+                    if (minimalSeekAtBottom) {
+                        MinimalSeekTopBar(
+                            controlContract,
+                            onDragStart = { showSeekPreview = false },
+                            atBottom = true,
+                        )
+                    } else {
+                        MinimalBottomBar(controlContract)   // R5-T4：背景组件自带，宿主 Box 承载退役
+                    }
                 }
                 NvControlStyle.STREAMING -> Column(
                     Modifier.fillMaxWidth(),
@@ -2221,7 +2241,8 @@ fun PlayerScreen(
         // 防自动隐藏=隐藏计时 quickMenuOpen key 门控（上方 effect 显式豁免）；复位矩阵=锁定
         // 收层/全锁/错误态/热切四路（编排层持有）
         if (controlStyle == NvControlStyle.MINIMAL && quickMenuOpen && controlsShown) {
-            MinimalQuickMenu(controlContract, isRmvb = false)
+            // anchorBottom：进度条挂在底部时菜单贴其上缘上弹（2026-12-24 位置开关）
+            MinimalQuickMenu(controlContract, isRmvb = false, anchorBottom = minimalSeekAtBottom)
         }
 
         // 长按倍速提示（2026-09-18 用户需求，B 站同款）：画面正上方小胶囊，随长按出现/松手消失。

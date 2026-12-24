@@ -39,6 +39,8 @@
     <!-- 播放器組 -->
     <string name="settings_default_speed">預設倍速</string>
     <string name="settings_control_style">控制層樣式</string>
+    <string name="settings_minimal_seek_bottom">極簡進度列在底部</string>
+    <string name="settings_minimal_seek_bottom_desc">開啟後極簡樣式的進度列移到底部，按鈕列換到頂部；關閉回到頂部</string>
     <string name="settings_speed_fixed">固定 1x</string>
     <string name="settings_speed_remember">記憶上次</string>
     <string name="settings_long_press_seek">長按快進</string>

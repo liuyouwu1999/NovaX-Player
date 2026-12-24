@@ -73,4 +73,16 @@ class MinimalSeekTopBarLogicTest {
         ),
         quickMenuRows(isRmvb = false, hasCast = true),
     )
+
+    // —— minimalQuickMenuBottomOffsetOf（2026-12-24 位置开关：进度条在底部时⋯菜单贴其上缘上弹）——
+
+    @Test fun `菜单贴底让位等于进度条贴边让位加栏高`() =
+        // 屏高 1080dp：7% = 75.6dp，加 36dp 栏高 = 111.6dp，菜单底边恰贴进度条顶边
+        assertEquals(111.6f, minimalQuickMenuBottomOffsetOf(1080).value, 0.001f)
+
+    @Test fun `菜单贴底让位随屏高变化`() {
+        // 911dp × 7% = 63.77dp；1834dp × 7% = 128.38dp；各加 36dp 栏高
+        assertEquals(99.77f, minimalQuickMenuBottomOffsetOf(911).value, 0.001f)
+        assertEquals(164.38f, minimalQuickMenuBottomOffsetOf(1834).value, 0.001f)
+    }
 }

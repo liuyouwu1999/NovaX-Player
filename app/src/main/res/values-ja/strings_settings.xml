@@ -39,6 +39,8 @@
     <!-- プレイヤーグループ -->
     <string name="settings_default_speed">デフォルトの倍速</string>
     <string name="settings_control_style">コントロールスタイル</string>
+    <string name="settings_minimal_seek_bottom">ミニマルのシークバーを下に</string>
+    <string name="settings_minimal_seek_bottom_desc">オンにするとミニマルスタイルのシークバーが下に、ボタン列が上に移動します</string>
     <string name="settings_speed_fixed">固定 1x</string>
     <string name="settings_speed_remember">前回の倍速を記憶</string>
     <string name="settings_long_press_seek">長押しで早送り</string>

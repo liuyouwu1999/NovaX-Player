@@ -39,6 +39,8 @@
     <!-- Player group -->
     <string name="settings_default_speed">Default speed</string>
     <string name="settings_control_style">Control layer style</string>
+    <string name="settings_minimal_seek_bottom">Minimal seek bar at the bottom</string>
+    <string name="settings_minimal_seek_bottom_desc">Moves the seek bar of the Minimal style to the bottom and the button bar to the top</string>
     <string name="settings_speed_fixed">Fixed 1x</string>
     <string name="settings_speed_remember">Remember last</string>
     <string name="settings_long_press_seek">Long-press to seek</string>
