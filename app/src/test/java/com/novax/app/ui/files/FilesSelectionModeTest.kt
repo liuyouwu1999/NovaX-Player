@@ -92,6 +92,9 @@ class FilesSelectionModeTest {
     fun tearDown() {
         vm.viewModelScope.cancel()
         try {
+            // 本用例插的源自己删：MediaDb 是进程级单例，同沙箱里后序用例的精确计数断言
+            //（FilesViewModelKeepExistingEndToEndTest「仅一行」）会被残留行打红——2026-12-24 全量首跑实测
+            runBlocking { db.sourceDao().deleteById(sid) }
             // listDir 会触发 persistLastDir，收尾必须排空（根因见 NvRoboDataStoreDrain）
             assertTrue("novaxUiPrefs 写入未在收尾时排空", com.novax.app.NvRoboDataStoreDrain.drain(app))
         } finally {

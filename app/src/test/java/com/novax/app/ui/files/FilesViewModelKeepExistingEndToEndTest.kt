@@ -42,12 +42,18 @@ class FilesViewModelKeepExistingEndToEndTest {
 
     @Before
     fun setUp() {
+        // 末尾「仅一行」是精确计数断言：MediaDb 是进程级单例，同沙箱里前序用例插过的源会残留进来
+        //（2026-12-24 同包 FilesSelectionModeTest 排在前面时实测 3 行），先把单例复位到空库
+        //（仓内惯例，机制见 NvRobolectricSingletonReset）
+        com.novax.app.NvRobolectricSingletonReset.resetDbAndPrivacy()
         Dispatchers.setMain(UnconfinedTestDispatcher())
     }
 
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        // 本用例插的 keepme 行同样不留给后面的用例类
+        com.novax.app.NvRobolectricSingletonReset.resetDbAndPrivacy()
     }
 
     @Test
