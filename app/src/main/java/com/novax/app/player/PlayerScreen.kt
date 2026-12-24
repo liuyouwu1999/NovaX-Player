@@ -2506,14 +2506,14 @@ fun PlayerScreen(
                         controlsTick++
                     },
                     onSetLoopB = {
-                        Log.d("NvABLoop", "set B candidate = ${player.currentPosition} (A=$features.loopAMs)")
-                        val a = features.loopAMs.coerceAtLeast(0L)
+                        Log.d("NvABLoop", "set B candidate = ${player.currentPosition} (A=${features.loopAMs})")
                         val b = player.currentPosition
-                        if (b <= a) {
-                            Toast.makeText(context, context.getString(R.string.player_loop_b_invalid, formatTime(b)), Toast.LENGTH_SHORT).show()
+                        // A 未设时 A 置 0 生效（PlaybackFeatures.setLoopB，2026-12-24）：此前提示说
+                        // 「循环 0:00 → B」但 loopAMs 仍是 -1，实际永不回跳
+                        if (features.setLoopB(b)) {
+                            Toast.makeText(context, context.getString(R.string.player_loop_active_toast, formatTime(features.loopAMs), formatTime(features.loopBMs)), Toast.LENGTH_SHORT).show()
                         } else {
-                            features.loopBMs = b
-                            Toast.makeText(context, context.getString(R.string.player_loop_active_toast, formatTime(a), formatTime(b)), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.player_loop_b_invalid, formatTime(b)), Toast.LENGTH_SHORT).show()
                         }
                         controlsTick++
                     },

@@ -43,6 +43,19 @@ class PlaybackFeatures {
         loopBMs = -1L
     }
 
+    /**
+     * 设 B 点（2026-12-24 修复）：A 未设时 A 真正置 0（与提示「循环 0:00 → B」一致）。
+     * 此前两个宿主只把提示里的 A 当 0、loopAMs 仍是 -1——回跳判定要求 A>=0 永不命中，
+     * 面板「清除循环」行也不出现：提示说已生效，实际不循环。
+     * false = B 不在 A 之后，状态不变。
+     */
+    fun setLoopB(positionMs: Long): Boolean {
+        val a = resolveLoopB(loopAMs, positionMs) ?: return false
+        loopAMs = a
+        loopBMs = positionMs
+        return true
+    }
+
     /** 长按倍速三态清零（引擎重建/切集口径） */
     fun resetSpeedShift() {
         speedShiftActive = false
@@ -64,6 +77,15 @@ class PlaybackFeatures {
          */
         fun loopSeekBackMs(positionMs: Long, loopAMs: Long, loopBMs: Long): Long? =
             if (loopBMs > loopAMs && loopAMs >= 0 && positionMs >= loopBMs) loopAMs else null
+
+        /**
+         * 设 B 点的裁决（纯，2026-12-24）：返回生效的 A 点；null = B 不在 A 之后。
+         * A 未设（<0）按 0 生效。
+         */
+        fun resolveLoopB(loopAMs: Long, positionMs: Long): Long? {
+            val a = loopAMs.coerceAtLeast(0L)
+            return if (positionMs > a) a else null
+        }
 
         /** 睡眠定时到期判定（纯）：deadline -1 = 未启用 */
         fun sleepFired(sleepDeadlineMs: Long, nowMs: Long): Boolean =

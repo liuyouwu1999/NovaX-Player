@@ -3190,11 +3190,11 @@ class RmvbPlayerActivity : ComponentActivity() {
                     }
                     NvSheetListItem(stringResource(R.string.player_set_loop_b), selected = false) {
                         val b = vlcPlayer?.time ?: 0L
-                        if (b <= features.loopAMs) {
-                            toast(getString(R.string.player_loop_b_after_a))
+                        // A 未设时 A 置 0 生效（PlaybackFeatures.setLoopB，与主播放器同口径）
+                        if (features.setLoopB(b)) {
+                            toast(getString(R.string.player_loop_active_toast, formatMs(features.loopAMs), formatMs(features.loopBMs)))
                         } else {
-                            features.loopBMs = b
-                            toast(getString(R.string.player_loop_active_toast, formatMs(features.loopAMs), formatMs(b)))
+                            toast(getString(R.string.player_loop_b_after_a))
                         }
                     }
                     if (features.loopAMs >= 0 && features.loopBMs > features.loopAMs) {

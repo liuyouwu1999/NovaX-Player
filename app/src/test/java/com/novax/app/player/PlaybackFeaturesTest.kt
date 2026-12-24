@@ -25,6 +25,32 @@ class PlaybackFeaturesTest {
         assertNull(PlaybackFeatures.loopSeekBackMs(50_000, 10_000, 90_000)) // 未越过 B
     }
 
+    @Test
+    fun `AB循环_只设B点时A按0生效并真的回跳`() {
+        // 2026-12-24 修复：此前提示「循环 0:00 → B」但 A 仍是 -1，回跳判定永不命中
+        val f = PlaybackFeatures()
+        assertTrue(f.setLoopB(30_000L))
+        assertEquals(0L, f.loopAMs)
+        assertEquals(30_000L, f.loopBMs)
+        assertEquals(0L, PlaybackFeatures.loopSeekBackMs(31_000L, f.loopAMs, f.loopBMs))
+    }
+
+    @Test
+    fun `AB循环_B不在A之后被拒且状态不变`() {
+        val f = PlaybackFeatures()
+        assertFalse(f.setLoopB(0L))            // 开头 0 秒：A 按 0，B 必须在其后
+        assertEquals(-1L, f.loopAMs)
+        assertEquals(-1L, f.loopBMs)
+
+        f.loopAMs = 60_000L
+        assertFalse(f.setLoopB(60_000L))
+        assertEquals(-1L, f.loopBMs)
+
+        assertTrue(f.setLoopB(90_000L))
+        assertEquals(60_000L, f.loopAMs)       // 已设的 A 不被改写
+        assertEquals(90_000L, f.loopBMs)
+    }
+
     // ---- 睡眠定时到期判定 ----
 
     @Test
