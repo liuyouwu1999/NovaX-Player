@@ -188,6 +188,7 @@ import com.novax.app.ui.theme.NvColors
 import com.novax.app.ui.viewers.NvFileRouter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -794,7 +795,9 @@ fun PlayerScreen(
     // 竖条并显示 2 秒（连按顺延）
     volumeKeyTick?.let { tick ->
         LaunchedEffect(tick) {
-            tick.collectLatest {
+            // StateFlow 一订阅就先发一次当前值，那不是按键事件，丢掉——否则每次进播放器、旋屏重建，
+            // 音量条都会自己冒出来显示 2 秒（2026-12-24 独立复审 P1-1，模拟器实锤）
+            tick.drop(1).collectLatest {
                 volumeVal = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
                 showVolumeBar = true
                 delay(NvVolumeKeys.INDICATOR_MS)
@@ -1743,6 +1746,8 @@ fun PlayerScreen(
     fun handlePlayerKey(e: KeyEvent): Boolean {
         if (e.type != KeyEventType.KeyDown) return false
         val action = NvKeyShortcuts.actionOf(e.key, e.isCtrlPressed, e.isMetaPressed, e.isAltPressed) ?: return false
+        // 全锁态吞掉除 Esc 外的播放键（锁定=防误触，键盘也不例外）；吞掉的键不唤起控制层
+        if (locked && !NvKeyShortcuts.allowedWhenLocked(action)) return true
         if (e.nativeKeyEvent.repeatCount > 0 && !NvKeyShortcuts.acceptsRepeat(action)) return true
         val skipMs = (playerPrefs?.get(KEY_DOUBLE_TAP_SEC) ?: DEFAULT_DOUBLE_TAP_SEC) * 1000L
         when (action) {
@@ -1758,7 +1763,13 @@ fun PlayerScreen(
                 aspectTouched = true
                 uiScope.launch { runCatching { context.putPlayerPref(KEY_ASPECT_MODE, aspect.name) } }
             }
-            PlayerKeyAction.ESCAPE -> if (sheet != null) sheet = null else onBack()
+            // 先关面板，再关极简 ⋯ 菜单（它与 sheet 是两份独立状态，漏了它会直接退出播放器），
+            // 都没有才退出
+            PlayerKeyAction.ESCAPE -> when {
+                sheet != null -> sheet = null
+                quickMenuOpen -> quickMenuOpen = false
+                else -> onBack()
+            }
         }
         controlsTick++
         return true

@@ -37,4 +37,10 @@ object NvKeyShortcuts {
         PlayerKeyAction.PLAY_PAUSE, PlayerKeyAction.ESCAPE -> false
         else -> true
     }
+
+    /**
+     * 全锁态下哪些键还放行：只有 Esc（它等于硬件返回键，锁定时本来就能退出播放器）。
+     * 锁定是为了防误触，键盘的播放/快进/倍速/比例键在锁态下一律吞掉，不执行。
+     */
+    fun allowedWhenLocked(action: PlayerKeyAction): Boolean = action == PlayerKeyAction.ESCAPE
 }

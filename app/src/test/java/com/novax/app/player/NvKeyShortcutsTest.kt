@@ -47,4 +47,13 @@ class NvKeyShortcutsTest {
         assertTrue(NvKeyShortcuts.acceptsRepeat(PlayerKeyAction.SEEK_BACK))
         assertTrue(NvKeyShortcuts.acceptsRepeat(PlayerKeyAction.SPEED_UP))
     }
+
+    @Test
+    fun `全锁态只放行 Esc`() {
+        for (action in PlayerKeyAction.entries) {
+            val allowed = NvKeyShortcuts.allowedWhenLocked(action)
+            if (action == PlayerKeyAction.ESCAPE) assertTrue("Esc 锁定时应仍可退出", allowed)
+            else assertFalse("锁定时应吞掉 $action", allowed)
+        }
+    }
 }

@@ -3643,16 +3643,21 @@ class RmvbPlayerActivity : ComponentActivity() {
 
     /**
      * 接键盘的播放快捷键（2026-12-24，参照 iPad 版；按键表见 NvKeyShortcuts，主播放器同口径）：
-     * 动作接本页既有函数。Esc = 先关任意打开的面板，没有面板时退出播放器。
+     * 动作接本页既有函数。Esc = 先关任意打开的面板，没有面板时退出播放器。全锁态下除 Esc 外
+     * 的键一律吞掉（锁定=防误触）。
      */
     private fun handlePlayerKey(e: ComposeKeyEvent): Boolean {
         val action = NvKeyShortcuts.actionOf(e.key, e.isCtrlPressed, e.isMetaPressed, e.isAltPressed) ?: return false
+        // 全锁态吞掉除 Esc 外的播放键；吞掉的键不唤起控制层
+        if (uiLocked && !NvKeyShortcuts.allowedWhenLocked(action)) return true
         if (e.nativeKeyEvent.repeatCount > 0 && !NvKeyShortcuts.acceptsRepeat(action)) return true
         val skipMs = uiSkipSec * 1000L
         when (action) {
             PlayerKeyAction.PLAY_PAUSE -> {
                 val mp = vlcPlayer
                 if (mp?.isPlaying == true) mp.pause() else mp?.play()
+                // 与页面上的暂停钮同口径：操作后控制层续期（skip/倍速/比例这几个动作各自已续期）
+                keepControls()
             }
             PlayerKeyAction.SEEK_BACK -> skip(-skipMs)
             PlayerKeyAction.SEEK_FORWARD -> skip(skipMs)
