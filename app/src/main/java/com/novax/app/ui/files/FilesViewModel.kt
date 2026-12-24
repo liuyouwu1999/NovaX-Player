@@ -54,6 +54,7 @@ import com.novax.app.data.jellyfin.JellyfinApi
 import com.novax.app.data.scrape.NvScraper
 import com.novax.app.data.scanner.NvScannerHolder
 import com.novax.app.data.scanner.ScanRoots
+import com.novax.app.data.smb.SmbConnectFailure
 import com.novax.app.data.smb.SmbShareRoot
 import com.novax.app.data.smb.SmbStatusText
 import com.novax.app.data.thumb.ThumbCache
@@ -3035,9 +3036,11 @@ class FilesViewModel(
  * 连接/列目录异常 → 结构化错误映射（向导与浏览器共用，UiMessage 四语载体）：
  * 认证失败（凭据）/ 连接拒绝 / 超时 / 主机不可达 / HTTP 状态码分别给出可操作文案。
  * i18n Task 8（评审移交①）：data 层四条链路改结构化判别（NvConnectException.kind 沿
- * cause 链查找），消除对异常中文原文的 message-contains 跨层匹配；英文状态码类匹配
- * （LOGON_FAILURE/access denied/HTTP 4xx 等）是底层库的稳定输出，维持原判。两侧一致性
- * 由 MapConnectErrorTest + 抛出侧单测锁定。
+ * cause 链查找），消除对异常中文原文的 message-contains 跨层匹配。
+ * 2026-12-24：SMB 侧英文状态码文字匹配（LOGON_FAILURE/PASSWORD_EXPIRED/账号类/ACCESS_DENIED）
+ * 由 [SmbConnectFailure] 结构化分类取代（异常类型 + NTSTATUS，判据与两库形态逐条对账见该类 kdoc）；
+ * WebDAV/SFTP/Jellyfin 的 HTTP 状态码与库文案匹配不在本次范围，维持原判。两侧一致性
+ * 由 MapConnectErrorTest + SmbConnectFailureTest 锁定。
  */
 fun mapConnectError(e: Throwable, protocol: NvProtocol): NvWizardError {
     val direct = e.message.orEmpty()
@@ -3059,17 +3062,51 @@ fun mapConnectError(e: Throwable, protocol: NvProtocol): NvWizardError {
         )
     }
 
-    // ---- 认证/凭据 ----
-    if (all.contains("LOGON_FAILURE", true) || all.contains("logon failure", true)) {
-        return NvWizardError(UiMessage(R.string.files_err_credential_title), UiMessage(R.string.files_err_cred_smb_msg), isCredential = true)
-    }
-    if (all.contains("PASSWORD_EXPIRED", true)) {
-        return NvWizardError(UiMessage(R.string.files_err_pwd_expired_title), UiMessage(R.string.files_err_pwd_expired_msg), isCredential = true)
-    }
-    if (all.contains("ACCOUNT_DISABLED", true) || all.contains("ACCOUNT_LOCKED_OUT", true)) {
-        return NvWizardError(UiMessage(R.string.files_err_account_unavailable_title), UiMessage(R.string.files_err_account_unavailable_msg), isCredential = true)
+    // ---- 认证/凭据（SMB 部分已由结构化分类接管，2026-12-24）----
+    // 分类器只认 jcifs/smbj 异常类型与 NTSTATUS（WebDAV/SFTP/Jellyfin/LOCAL 的异常不含这些
+    // 类型，不会误命中）；各网络/凭据类别的资源落点与旧文字分支逐一对应，SHARE_NOT_FOUND/
+    // NEGOTIATION/UNKNOWN 不在此拦截，按旧口径落到下方既有分支（共享名不存在/协商失败旧代码
+    // 即落通用兜底）。分类器对链上超时/拒绝/解析失败的判别比旧文字匹配更宽（jcifs 包装形态
+    // 的消息里本无 "timed out"/"UnknownHost" 字样，旧代码这两类常漏判落兜底）。
+    when (SmbConnectFailure.classifyConnectFailure(e)) {
+        SmbConnectFailure.Kind.PATH_MISSING -> {
+            val path = SmbStatusText.uncPathOf(all)
+            return NvWizardError(
+                UiMessage(R.string.files_err_path_missing_title),
+                if (path != null) {
+                    UiMessage(R.string.files_err_path_missing_with_msg, listOf(path))
+                } else {
+                    UiMessage(R.string.files_err_path_missing_msg)
+                },
+            )
+        }
+        SmbConnectFailure.Kind.AUTH ->
+            return NvWizardError(UiMessage(R.string.files_err_credential_title), UiMessage(R.string.files_err_cred_smb_msg), isCredential = true)
+        SmbConnectFailure.Kind.PASSWORD_EXPIRED ->
+            return NvWizardError(UiMessage(R.string.files_err_pwd_expired_title), UiMessage(R.string.files_err_pwd_expired_msg), isCredential = true)
+        SmbConnectFailure.Kind.ACCOUNT_UNAVAILABLE ->
+            return NvWizardError(UiMessage(R.string.files_err_account_unavailable_title), UiMessage(R.string.files_err_account_unavailable_msg), isCredential = true)
+        SmbConnectFailure.Kind.ACCESS_DENIED ->
+            return NvWizardError(UiMessage(R.string.files_err_no_access_title), UiMessage(R.string.files_err_no_access_msg), isCredential = true)
+        SmbConnectFailure.Kind.REFUSED -> return NvWizardError(
+            UiMessage(R.string.files_err_refused_title),
+            when (protocol) {
+                NvProtocol.SMB -> UiMessage(R.string.files_err_refused_smb_msg)
+                NvProtocol.SFTP -> UiMessage(R.string.files_err_refused_sftp_msg)
+                else -> UiMessage(R.string.files_err_refused_msg)
+            },
+        )
+        SmbConnectFailure.Kind.DNS ->
+            return NvWizardError(UiMessage(R.string.files_err_dns_title), UiMessage(R.string.files_err_dns_msg))
+        SmbConnectFailure.Kind.TIMEOUT ->
+            return NvWizardError(UiMessage(R.string.files_err_timeout_title), UiMessage(R.string.files_err_timeout_msg))
+        SmbConnectFailure.Kind.UNREACHABLE ->
+            return NvWizardError(UiMessage(R.string.files_err_unreachable_title), UiMessage(R.string.files_err_unreachable_msg))
+        else -> Unit
     }
     if (all.contains("access denied", true) || all.contains("ACCESS_DENIED", true)) {
+        // SMB 已由上面的结构化分类接管；此处文字兜底伺候非 SMB 的纯文字形态
+        //（如 WebDAV 服务器把 "Access Denied" 放进响应短语），旧口径保持不变
         return NvWizardError(UiMessage(R.string.files_err_no_access_title), UiMessage(R.string.files_err_no_access_msg), isCredential = true)
     }
     if (Regex("HTTP 401").containsMatchIn(all)) {

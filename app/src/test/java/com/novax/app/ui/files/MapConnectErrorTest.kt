@@ -45,10 +45,85 @@ class MapConnectErrorTest {
             R.string.files_err_no_access_title,
             mapConnectError(IOException("STATUS_ACCESS_DENIED: x"), NvProtocol.SMB).title.res,
         )
+        // 2026-12-24 SMB 归类改结构化分类：认证失败须以真实库形态（smbj SMBApiException 携
+        // NTSTATUS）出现才进凭据分支——裸文字 IOException 不再被识别（生产路径 mapToIo/mapShareError
+        // 均保留原始异常在 cause 链上，见 SmbClientWriteTest 链保留契约）
         assertEquals(
             R.string.files_err_credential_title,
-            mapConnectError(IOException("STATUS_LOGON_FAILURE: x"), NvProtocol.SMB).title.res,
+            mapConnectError(
+                com.hierynomus.mssmb2.SMBApiException(
+                    0xC000006DL,
+                    com.hierynomus.mssmb2.SMB2MessageCommandCode.SMB2_SESSION_SETUP,
+                    "Authentication failed for 'tester' using NTLM",
+                    null,
+                ),
+                NvProtocol.SMB,
+            ).title.res,
         )
+    }
+
+    // ── 2026-12-24：SMB 结构化分类接线（分类器判据与两库形态见 SmbConnectFailure kdoc）──
+
+    /** jcifs 认证失败（列共享路径）：mapShareError 包一层后的真实链形态 → 凭据分支 */
+    @Test
+    fun smbJcifsLogonFailure_structuredStatus_credentialBranch() {
+        val e = java.io.IOException(
+            "SMB 认证失败：账号或密码错误，请检查账号、密码与域设置",
+            jcifs.smb.SmbException(jcifs.smb.NtStatus.NT_STATUS_LOGON_FAILURE, null),
+        )
+        val err = mapConnectError(e, NvProtocol.SMB)
+        assertEquals(R.string.files_err_credential_title, err.title.res)
+        assertEquals(R.string.files_err_cred_smb_msg, err.message.res)
+        assertTrue(err.isCredential)
+    }
+
+    /** jcifs 连接拒绝（Failed to connect → TransportException → ConnectException 三层包装）→ 拒绝分支 */
+    @Test
+    fun smbJcifsRefused_throughNestedWrappers_refusedBranch() {
+        val e = jcifs.smb.SmbException(
+            "Failed to connect: /192.168.1.50",
+            jcifs.util.transport.TransportException(java.net.ConnectException("Connection refused")),
+        )
+        val err = mapConnectError(e, NvProtocol.SMB)
+        assertEquals(R.string.files_err_refused_title, err.title.res)
+        assertEquals(R.string.files_err_refused_smb_msg, err.message.res)
+    }
+
+    /** jcifs 解析失败（旧文字匹配在消息里找不到 "UnknownHost" 字样、常漏判落兜底）：链上类型 → DNS 分支 */
+    @Test
+    fun smbJcifsUnknownHost_deepChain_dnsBranch() {
+        val e = jcifs.CIFSException(
+            "Failed to lookup address for name nas.local",
+            java.net.UnknownHostException("nas.local"),
+        )
+        val err = mapConnectError(e, NvProtocol.SMB)
+        assertEquals(R.string.files_err_dns_title, err.title.res)
+        assertEquals(R.string.files_err_dns_msg, err.message.res)
+    }
+
+    /** 协商失败（对面 SMB1-only/非 SMB 服务）：无凭据误报，落通用兜底（与旧口径一致） */
+    @Test
+    fun smbNegotiationFailure_fallsToGenericDetail() {
+        val e = jcifs.smb.SmbException(
+            "Failed to connect: /192.168.1.50",
+            jcifs.util.transport.TransportException(jcifs.CIFSException("Server does not support SMB2")),
+        )
+        val err = mapConnectError(e, NvProtocol.SMB)
+        assertEquals(R.string.files_err_generic_title, err.title.res)
+    }
+
+    /** 业务错误不误报成凭据：共享名不存在（BAD_NETWORK_NAME）落通用兜底且 isCredential=false */
+    @Test
+    fun smbShareNotFound_notMisroutedAsCredential() {
+        val e = com.hierynomus.mssmb2.SMBApiException(
+            0xC00000CCL,
+            com.hierynomus.mssmb2.SMB2MessageCommandCode.SMB2_TREE_CONNECT,
+            "Could not connect to \\\\192.168.1.50\\movies",
+            null,
+        )
+        val err = mapConnectError(e, NvProtocol.SMB)
+        assertEquals(R.string.files_err_generic_title, err.title.res)
+        assertTrue(!err.isCredential)
     }
 
     // ── i18n Task 8（评审移交①）：四条跨层链路改结构化判别，匹配侧与抛出侧一致性锁定 ──

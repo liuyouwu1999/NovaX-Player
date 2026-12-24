@@ -641,29 +641,37 @@ class SmbClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
         else -> IOException("$what: ${e.message}", e)
     }
 
-    /** 共享枚举异常 → 中文友好错误（原始异常保留为 cause，供上层 mapConnectError 二次归类） */
+    /**
+     * 共享枚举异常 → 中文友好错误（原始异常保留为 cause，供上层 mapConnectError 二次归类）。
+     * 2026-12-24 起归类走 [SmbConnectFailure] 结构化分类（异常类型 + NTSTATUS），取代旧的
+     * message.contains 文字匹配——旧口径在 jcifs 实际异常形态下 DNS/请求超时两类几乎必然
+     * 漏判落兜底（消息里根本没有 "UnknownHost"/"timed out" 字样），按类型判别后稳定命中。
+     */
     private fun mapShareError(e: Throwable, host: String): IOException {
-        val msg = "${e.message.orEmpty()} ${e.cause?.message.orEmpty()}"
-        val friendly = when {
-            msg.contains("LOGON_FAILURE", true) || msg.contains("logon failure", true) ->
-                "SMB 认证失败：账号或密码错误，请检查账号、密码与域设置"
-            msg.contains("ACCESS_DENIED", true) || msg.contains("access denied", true) ->
-                "无访问权限：服务器拒绝枚举共享，请确认账号权限"
-            msg.contains("refused", true) ->
-                "连接被拒绝：请检查 IP 与端口（SMB 默认 445，NAS 需开启 SMB 服务）"
-            msg.contains("UnknownHost", true) || msg.contains("unknown host", true) ||
-                msg.contains("unable to resolve", true) ->
-                "无法解析主机：找不到 $host，请检查地址拼写或改用 IP"
-            msg.contains("timed out", true) || msg.contains("timeout", true) ->
-                "连接超时：服务器响应超时，请检查网络与 NAS 防火墙设置"
-            msg.contains("unreachable", true) ->
-                "网络不可达：无法路由到主机，请确认手机与 NAS 在同一局域网"
-            else -> "共享列表获取失败: ${e.message ?: e.javaClass.simpleName}"
-        }
-        return IOException(friendly, e)
+        val kind = SmbConnectFailure.classifyShareEnumFailure(e)
+        val detail = e.message ?: e.javaClass.simpleName
+        return IOException(smbShareEnumErrorText(kind, host, detail), e)
     }
 
     private fun SourceEntity.portOr(default: Int): Int = if (port in 1..65535) port else default
+}
+
+/**
+ * 共享枚举失败类别 → 用户可见文案（2026-12-24 从 mapShareError 拆出的纯映射，internal 供
+ * SmbConnectFailureTest 锁定 kind↔文案对应；文案逐字沿用旧文字匹配时代的原文，i18n 白名单
+ * 豁免仍在 SmbClient.kt 上）。类别→文案的对应关系：
+ * AUTH/ACCESS_DENIED/REFUSED/DNS/TIMEOUT/UNREACHABLE 各有专属文案；PASSWORD_EXPIRED/
+ * ACCOUNT_UNAVAILABLE/SHARE_NOT_FOUND/PATH_MISSING/NEGOTIATION/UNKNOWN 与旧口径一致落
+ * 「共享列表获取失败 + 底层原文」兜底（旧代码本就没有这些分支，保持用户可见行为不变）。
+ */
+internal fun smbShareEnumErrorText(kind: SmbConnectFailure.Kind, host: String, detail: String): String = when (kind) {
+    SmbConnectFailure.Kind.AUTH -> "SMB 认证失败：账号或密码错误，请检查账号、密码与域设置"
+    SmbConnectFailure.Kind.ACCESS_DENIED -> "无访问权限：服务器拒绝枚举共享，请确认账号权限"
+    SmbConnectFailure.Kind.REFUSED -> "连接被拒绝：请检查 IP 与端口（SMB 默认 445，NAS 需开启 SMB 服务）"
+    SmbConnectFailure.Kind.DNS -> "无法解析主机：找不到 $host，请检查地址拼写或改用 IP"
+    SmbConnectFailure.Kind.TIMEOUT -> "连接超时：服务器响应超时，请检查网络与 NAS 防火墙设置"
+    SmbConnectFailure.Kind.UNREACHABLE -> "网络不可达：无法路由到主机，请确认手机与 NAS 在同一局域网"
+    else -> "共享列表获取失败: $detail"
 }
 
 /** smbj 全局配置（Android 上必须绑定 slf4j-android，见 app/build.gradle.kts） */
