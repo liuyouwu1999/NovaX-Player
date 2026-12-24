@@ -3617,7 +3617,7 @@ class RmvbPlayerActivity : ComponentActivity() {
         keepControls()
     }
 
-    // 2026-12-24（参照 iPad 版，主播放器 PlayerActivity 同口径）：本页拦下实体音量键——自己调
+    // 2026-12-24（参照平板端，主播放器 PlayerActivity 同口径）：本页拦下实体音量键——自己调
     // STREAM_MUSIC（flag=0 不带系统音量面板），再刷自家音量 HUD 显示 2 秒。按下与抬起都消费。
     // 锁屏与其他应用不受影响
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -3645,7 +3645,7 @@ class RmvbPlayerActivity : ComponentActivity() {
     }
 
     /**
-     * 接键盘的播放快捷键（2026-12-24，参照 iPad 版；按键表见 NvKeyShortcuts，主播放器同口径）：
+     * 接键盘的播放快捷键（2026-12-24，参照平板端；按键表见 NvKeyShortcuts，主播放器同口径）：
      * 动作接本页既有函数。Esc = 先关任意打开的面板，没有面板时退出播放器。全锁态下除 Esc 外
      * 的键一律吞掉（锁定=防误触）。
      */

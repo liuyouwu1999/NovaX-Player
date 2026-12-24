@@ -727,7 +727,7 @@ internal fun FileBrowserScreen(
                 onBack = onBack,
                 actions = listOf(
                     {
-                        // 2026-12-24（参照 iPad 版）：顶栏常驻「多选」入口——此前只有长按菜单一条路，
+                        // 2026-12-24（参照平板端）：顶栏常驻「多选」入口——此前只有长按菜单一条路，
                         // 不长按不知道有这个功能。进多选不预选任何条目
                         IconButton(onClick = vm::enterSelectionModeEmptySelection, Modifier.size(48.dp)) {
                             Icon(Icons.Outlined.CheckBox, stringResource(R.string.files_multi_select), Modifier.size(24.dp), tint = NvColors.TextPrimary)

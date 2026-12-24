@@ -316,7 +316,7 @@ fun PlayerScreen(
     autoOrientationColdEntry: Boolean = false,
     // 2026-09-15 D5：一键画中画（null = 设备不支持，按钮隐藏）
     onEnterPip: (() -> Unit)? = null,
-    /** 实体音量键事件计数（2026-12-24，参照 iPad 版）：宿主 Activity 拦键调完音量后自增，这里刷
+    /** 实体音量键事件计数（2026-12-24，参照平板端）：宿主 Activity 拦键调完音量后自增，这里刷
      *  自家音量条并显示 2 秒；null = 无宿主事件（既有调用方零变化） */
     volumeKeyTick: kotlinx.coroutines.flow.StateFlow<Int>? = null,
 ) {
@@ -790,7 +790,7 @@ fun PlayerScreen(
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volumeVal by remember { mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / maxVolume.toFloat()) }
     var showVolumeBar by remember { mutableStateOf(false) }
-    // 实体音量键 → 自家音量条（2026-12-24，参照 iPad 版）：此前按音量键出的是系统音量面板、
+    // 实体音量键 → 自家音量条（2026-12-24，参照平板端）：此前按音量键出的是系统音量面板、
     // 滑动出的是应用竖条，两种调法两个样子。宿主拦键调完音量后发事件，这里回读系统音量刷新
     // 竖条并显示 2 秒（连按顺延）
     volumeKeyTick?.let { tick ->
@@ -1737,7 +1737,7 @@ fun PlayerScreen(
         ).show()
     }
 
-    // 接键盘的播放快捷键（2026-12-24，参照 iPad 版；按键表见 NvKeyShortcuts）。根节点持有焦点，
+    // 接键盘的播放快捷键（2026-12-24，参照平板端；按键表见 NvKeyShortcuts）。根节点持有焦点，
     // 按键沿焦点链冒泡到这里处理：播放页里没有文本输入框；有焦点的按钮会先消费自己的
     // 空格/回车（= 点它），其余键落到这里。方向键在这里被消费去做快进快退，不再承担
     // 控件间的焦点导航。进组合即取焦点（触摸点击不抢焦点，根节点一直在焦点链上）
@@ -1891,7 +1891,7 @@ fun PlayerScreen(
         // 模式，缺失/脏值回退 classic）。契约 = 状态+回调从下方顶/底栏现有调用点平移——CLASSIC 分支
         // 不切契约（直调原组件，减小回归面），MINIMAL 分支消费（STREAMING 分支 T7 接）
         val controlStyle = parseControlStyle(playerPrefs?.get(KEY_CONTROL_STYLE))
-        // 2026-12-24 用户需求（参照 iPad 版）：极简档「进度条在底部」开关——开 = 进度条与按钮条
+        // 2026-12-24 用户需求（参照平板端）：极简档「进度条在底部」开关——开 = 进度条与按钮条
         // 上下对调（下方顶/底栏分发点与⋯菜单锚点两处消费）；非极简档恒 false
         val minimalSeekAtBottom = controlStyle == NvControlStyle.MINIMAL &&
             (playerPrefs?.get(KEY_MINIMAL_SEEK_BOTTOM) ?: false)

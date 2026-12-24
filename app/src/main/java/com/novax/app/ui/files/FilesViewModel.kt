@@ -2218,7 +2218,7 @@ class FilesViewModel(
     /** 长按行进入多选：快照当前过滤/搜索态，退出时恢复 */
     fun enterSelectionMode(first: NvFileEntry) = enterSelection(setOf(first.path))
 
-    /** 顶栏「多选」按钮进入（2026-12-24，参照 iPad 版）：进多选但不预选——长按进入会带上被长按的
+    /** 顶栏「多选」按钮进入（2026-12-24，参照平板端）：进多选但不预选——长按进入会带上被长按的
      *  那一项，顶栏入口没有「那一项」。空选态下底栏各动作按「选中数为 0」的既有口径处理 */
     fun enterSelectionModeEmptySelection() = enterSelection(emptySet())
 

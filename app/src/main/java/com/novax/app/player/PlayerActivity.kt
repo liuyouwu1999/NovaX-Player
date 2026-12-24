@@ -1183,7 +1183,7 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
     /** 实体音量键事件计数（主线程自增，只在音量已调之后发）：PlayerScreen 收到后刷自家音量条 */
     private val volumeKeyTick = MutableStateFlow(0)
 
-    // 2026-12-24（参照 iPad 版）：播放页拦下实体音量键——自己调 STREAM_MUSIC（flag=0 不带系统
+    // 2026-12-24（参照平板端）：播放页拦下实体音量键——自己调 STREAM_MUSIC（flag=0 不带系统
     // 音量面板），再通知界面刷自家音量条；两种调法显示同一个指示条。按下与抬起都消费（抬起
     // 交还系统会补弹面板）。只影响前台播放页，锁屏与其他应用照旧走系统
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

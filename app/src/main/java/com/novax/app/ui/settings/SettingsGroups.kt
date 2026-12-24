@@ -259,7 +259,7 @@ private fun PlaybackGroupPage(vm: SettingsViewModel, prefs: Preferences?, onBack
                         )
                     }
                 }
-                // 2026-12-24 用户需求（参照 iPad 版）：极简档进度条位置开关，默认关 = 进度条在顶栏
+                // 2026-12-24 用户需求（参照平板端）：极简档进度条位置开关，默认关 = 进度条在顶栏
                 // （rev5 口径不变）；只在当前选中极简档时显示（别的样式没有「顶栏进度条」这回事）
                 if (currentStyle == NvControlStyle.MINIMAL) {
                     NvSwitchRow(

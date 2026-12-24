@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 接键盘的播放快捷键按键表（2026-12-24，参照 iPad 版） */
+/** 接键盘的播放快捷键按键表（2026-12-24，参照平板端） */
 class NvKeyShortcutsTest {
 
     @Test

@@ -82,7 +82,7 @@ import com.novax.app.ui.theme.NvColors
  * - 底栏（[MinimalBottomBar]）：七钮纯按钮黑条（窄幅五钮），**之下无任何进度条**（rev5
  *   唯一进度显示=顶栏）；窄幅去锁/比例的入口兜底=⋯菜单恒有锁行、比例收更多面板。
  * - **无常驻层**：控制层隐藏后画面完全干净（rev2 常驻层/rev4 贴底细线均作废）。
- * - **位置开关（2026-12-24 用户需求，参照 iPad 版）**：设置「极简进度条在底部」打开时进度条与
+ * - **位置开关（2026-12-24 用户需求，参照平板端）**：设置「极简进度条在底部」打开时进度条与
  *   按钮条上下对调（[MinimalSeekTopBar] 的 atBottom / [MinimalBottomBar] 的 atTop），⋯菜单随
  *   进度条改为贴其上缘向上弹（[MinimalQuickMenu] 的 anchorBottom）；默认关 = 本节 rev5 口径不变。
  * - 状态与回调全部来自 [NvControlContract]（样式包不自带业务状态；quickMenuOpen 归编排层）。
