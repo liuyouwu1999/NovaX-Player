@@ -96,7 +96,7 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -585,7 +585,10 @@ class RmvbPlayerActivity : ComponentActivity() {
                     Box(
                         Modifier
                             .focusRequester(keyFocus)
-                            .onKeyEvent { e -> e.type == KeyEventType.KeyDown && handlePlayerKey(e) }
+                            // 隧道阶段先于焦点导航处理（2026-12-24 兜底页实测：冒泡阶段挂
+                            // onKeyEvent 时右方向键被焦点导航拿去移焦点消费掉[右边有倍速钮列]；
+                            // preview 阶段播放页先拿到，方向键恒定做快进快退）
+                            .onPreviewKeyEvent { e -> e.type == KeyEventType.KeyDown && handlePlayerKey(e) }
                             .focusable(),
                     ) {
                         RmvbScreen()

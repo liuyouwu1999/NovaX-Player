@@ -132,7 +132,7 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -1782,7 +1782,10 @@ fun PlayerScreen(
             .onSizeChanged { screenSizePx = it.width.toFloat() to it.height.toFloat() }
             .pointerInput(Unit) { detectPlayerGestures(gestureEvents) }
             .focusRequester(keyFocus)
-            .onKeyEvent { handlePlayerKey(it) }
+            // 隧道阶段先于焦点导航处理（2026-12-24 兜底页实测：冒泡阶段挂 onKeyEvent 时，
+            // 右方向键会被 Compose 焦点导航拿去移焦点并消费掉[右边正好有倍速钮列]，快捷键
+            // 收不到；preview 阶段播放页先拿到，方向键恒定做快进快退，不再承担焦点移动）
+            .onPreviewKeyEvent { handlePlayerKey(it) }
             .focusable(),
     ) {
         // Liquid Glass（decisions.md §4.5 Task 10 修订）：source 挂「视频+字幕」包裹容器——
