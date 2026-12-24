@@ -176,6 +176,7 @@ import com.novax.app.ui.glass.nvGlassSource
 import com.novax.app.ui.theme.NvColors
 import com.novax.app.ui.viewers.NvFileRouter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -303,6 +304,9 @@ fun PlayerScreen(
     autoOrientationColdEntry: Boolean = false,
     // 2026-09-15 D5：一键画中画（null = 设备不支持，按钮隐藏）
     onEnterPip: (() -> Unit)? = null,
+    /** 实体音量键事件计数（2026-12-24，参照 iPad 版）：宿主 Activity 拦键调完音量后自增，这里刷
+     *  自家音量条并显示 2 秒；null = 无宿主事件（既有调用方零变化） */
+    volumeKeyTick: kotlinx.coroutines.flow.StateFlow<Int>? = null,
 ) {
     val player = engine.player
     val context = LocalContext.current
@@ -774,6 +778,19 @@ fun PlayerScreen(
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volumeVal by remember { mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / maxVolume.toFloat()) }
     var showVolumeBar by remember { mutableStateOf(false) }
+    // 实体音量键 → 自家音量条（2026-12-24，参照 iPad 版）：此前按音量键出的是系统音量面板、
+    // 滑动出的是应用竖条，两种调法两个样子。宿主拦键调完音量后发事件，这里回读系统音量刷新
+    // 竖条并显示 2 秒（连按顺延）
+    volumeKeyTick?.let { tick ->
+        LaunchedEffect(tick) {
+            tick.collectLatest {
+                volumeVal = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                showVolumeBar = true
+                delay(NvVolumeKeys.INDICATOR_MS)
+                showVolumeBar = false
+            }
+        }
+    }
     var seekPreviewDelta by remember { mutableLongStateOf(0L) }
     var showSeekPreview by remember { mutableStateOf(false) }
     var dblSeekSide by remember { mutableIntStateOf(0) }

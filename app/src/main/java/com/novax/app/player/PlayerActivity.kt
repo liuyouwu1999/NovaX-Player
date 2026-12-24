@@ -8,9 +8,11 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.addCallback
@@ -67,6 +69,7 @@ import com.novax.app.ui.theme.NovaXTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -636,6 +639,7 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                             }
                         },
                         onEnterPip = { enterPip() },
+                        volumeKeyTick = volumeKeyTick,
                     )
                     }
                 }
@@ -1174,6 +1178,33 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
         super.onUserInteraction()
         // §3 用户接管:窗口内任何触摸/按键=要全屏,放弃自动重进小窗
         cancelPendingPipReenter()
+    }
+
+    /** 实体音量键事件计数（主线程自增，只在音量已调之后发）：PlayerScreen 收到后刷自家音量条 */
+    private val volumeKeyTick = MutableStateFlow(0)
+
+    // 2026-12-24（参照 iPad 版）：播放页拦下实体音量键——自己调 STREAM_MUSIC（flag=0 不带系统
+    // 音量面板），再通知界面刷自家音量条；两种调法显示同一个指示条。按下与抬起都消费（抬起
+    // 交还系统会补弹面板）。只影响前台播放页，锁屏与其他应用照旧走系统
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (NvVolumeKeys.isVolumeKey(keyCode)) {
+            applyVolumeKey(keyCode)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (NvVolumeKeys.isVolumeKey(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun applyVolumeKey(keyCode: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, NvVolumeKeys.step(cur, keyCode, max), 0)
+        volumeKeyTick.value = volumeKeyTick.value + 1
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {

@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.TextureView
@@ -3589,6 +3590,33 @@ class RmvbPlayerActivity : ComponentActivity() {
             ),
         )
         keepControls()
+    }
+
+    // 2026-12-24（参照 iPad 版，主播放器 PlayerActivity 同口径）：本页拦下实体音量键——自己调
+    // STREAM_MUSIC（flag=0 不带系统音量面板），再刷自家音量 HUD 显示 2 秒。按下与抬起都消费。
+    // 锁屏与其他应用不受影响
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!NvVolumeKeys.isVolumeKey(keyCode)) return super.onKeyDown(keyCode, event)
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am != null) {
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val next = NvVolumeKeys.step(am.getStreamVolume(AudioManager.STREAM_MUSIC), keyCode, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+            uiVolume = if (max > 0) next.toFloat() / max else 0f
+            uiShowVolume = true
+            // 连按顺延：epoch 护航，旧协程不得收起新一次按键的 HUD（手势 HUD 同款机制）
+            val hudEpoch = ++uiHudEpoch
+            lifecycleScope.launch {
+                delay(NvVolumeKeys.INDICATOR_MS)
+                if (uiHudEpoch == hudEpoch) uiShowVolume = false
+            }
+        }
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (NvVolumeKeys.isVolumeKey(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
     }
 
     /** 2026-09-19 方向漂移根治兜底：回前台重申朝向（锁定→钉死朝向，未锁→按方向模式） */
