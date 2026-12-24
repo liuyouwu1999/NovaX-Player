@@ -1173,6 +1173,41 @@ private fun AboutGroupPage(
                         }
                     }
                 })
+                // 2026-12-24 用户需求：导出诊断日志——生成纯文本（应用版本/设备/设置值/数量统计/
+                // 最近崩溃类名，白名单见 NvDiagReport，绝不含服务器地址与文件路径）→ FileProvider
+                // → 系统分享面板（分享链路照上面崩溃日志行现成模式）。生成期间防重复点击。
+                val diagScope = rememberCoroutineScope()
+                var diagExporting by remember { mutableStateOf(false) }
+                NvEntryRow(
+                    stringResource(R.string.settings_export_diagnostics),
+                    subtitle = stringResource(R.string.settings_diag_desc),
+                    onClick = {
+                        if (diagExporting) return@NvEntryRow
+                        diagExporting = true
+                        diagScope.launch {
+                            val file = runCatching { com.novax.app.data.diag.NvDiagCollector.export(ctx) }.getOrNull()
+                            diagExporting = false
+                            if (file == null) {
+                                android.widget.Toast.makeText(ctx, ctx.getString(R.string.settings_diag_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
+                            runCatching {
+                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                    ctx,
+                                    ctx.packageName + ".fileprovider",
+                                    file,
+                                )
+                                val intent = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                ctx.startActivity(android.content.Intent.createChooser(intent, ctx.getString(R.string.settings_diag_share)))
+                            }.onFailure {
+                                android.widget.Toast.makeText(ctx, ctx.getString(R.string.settings_diag_failed), android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                )
                 // 「反馈渠道」假入口同步删除（2026-09-15 二期占位清理）
             }
             if (showDonate) {
