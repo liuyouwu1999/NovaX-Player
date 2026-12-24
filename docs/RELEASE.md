@@ -81,6 +81,33 @@ Release 的标题和正文写好后，先交给独立的审核子代理看，通
 
 ---
 
+## 设备测试发版前手动跑（2026-12-24 起）
+
+`app/src/androidTest` 里放的是只能在真机或模拟器上验的用例，不进 CI，发版前在本机跑一遍。
+
+| 类 | 验什么 |
+|---|---|
+| `com.novax.app.player.EndedReplayDeviceTest` | 视频播到头以后按播放能不能从头重播。依据是 ExoPlayer 播完后 `play()` 不回头，要 `seekTo(0)` 再 `play()` |
+| `com.novax.app.player.MinimalBarsDeviceTest` | 极简样式「进度条在底部」开关：进度条、按钮条、⋯菜单落在屏幕哪一头，换位后还点不点得到 |
+
+跑法（手机或模拟器都行。下面按 x86_64 模拟器写，手机把 abi 换成 arm64-v8a）：
+
+```
+gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w \
+  -e class com.novax.app.player.EndedReplayDeviceTest,com.novax.app.player.MinimalBarsDeviceTest \
+  com.novax.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+- 装的是 debug 包，和正式包签名不同。手机上装着正式版会报签名不一致，这类用例用模拟器跑。
+- 用 `-e class` 点名叫的类。不带的话目录里的 `PinchZoomInjectTest` 也会跑，它是 2026-09-20 留下的手势注入工具，不是测试。
+- 无头模拟器自带的 H.264 硬解器跳转后会卡死，`EndedReplayDeviceTest` 里优先用软解绕开了。
+  播放器中途报错时用例会直接失败并带上错误信息，不会干等超时。
+
+---
+
 ## Release R8 真机冒烟清单
 
 以下各项在 **release 变体**（minify+shrinkResources 开启的真机包）上逐项验证，预期表现逐条对照。

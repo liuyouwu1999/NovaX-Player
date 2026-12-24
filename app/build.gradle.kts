@@ -314,6 +314,13 @@ dependencies {
     // UiAutomation 多指 MotionEvent 通道；测试 APK 独立安装，不动宿主数据
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    // 2026-12-24 界面测试上设备（参照 iPad 版：挑关键用例进 androidTest，发版前本机手动跑，不进 CI）：
+    // Compose 界面断言（createAndroidComposeRule）+ AndroidJUnit4；宿主 Activity 的清单声明来自
+    // 上面 debugImplementation 的 ui-test-manifest。androidTest 这组依赖不继承 implementation，
+    // Compose 版本清单要单独挂一次（首跑实测：不挂则 ui-test-junit4 解析不到版本）
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     // 2026-12-08 更新弹窗界面级回归测试（NvUpdateDialogTest，本仓首个 Compose 界面测试）：Robolectric 上
