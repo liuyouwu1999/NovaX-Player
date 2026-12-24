@@ -348,17 +348,17 @@ fun PlayerScreen(
      * 自适应升档重建引擎后，本次组合持有的 engine/player 可能是已 release 的旧引用，
      * 直接调用会被静默丢弃（表现：双击中间区不暂停、长按倍速不生效）。
      * lambda 每次调用读旧 engine 的 isReleased 再改投活跃引擎——同 seekViaEngine 口径。
+     * onReplay（2026-12-24）：播完态按播放 = 从头重播，见 [togglePlayerOrReplay]。
      */
-    val togglePlayViaEngine: () -> Unit = remember(engine) {
-        {
+    val togglePlayViaEngine: (() -> Unit) -> Unit = remember(engine) {
+        { onReplay ->
             val active = if (engine.isReleased) PlaybackService.activeEngine else null
             when {
                 active != null -> {
                     Log.w("NvPerf", "toggle routed to active engine (held engine released)")
-                    val p = active.player
-                    if (p.isPlaying) p.pause() else p.play()
+                    togglePlayerOrReplay(active.player, onReplay)
                 }
-                !engine.isReleased -> if (player.isPlaying) player.pause() else player.play()
+                !engine.isReleased -> togglePlayerOrReplay(player, onReplay)
                 else -> Log.w("NvPerf", "toggle dropped: no live engine")
             }
         }
@@ -1312,6 +1312,19 @@ fun PlayerScreen(
             Log.w("NvPerf", "speedMute dropped: no live engine")
         }
     }
+    // 播完重播收口（2026-12-24，经 togglePlayViaEngine 的播完分支调用）：清 AB 循环；长按
+    // 倍速仍生效或锁定时解除，速度回倍速菜单记忆值（临时倍速不跨重播）
+    val onReplayFromEnd: () -> Unit = {
+        features.resetAbLoop()
+        if (features.speedShiftActive) {
+            features.speedShiftActive = false
+            features.speedShiftLocked = false
+            setSpeedViaEngine(speed, pitchFor(speed, playerPrefs?.get(KEY_PRESERVE_PITCH) ?: true))
+            applySpeedMute(speed)
+            Log.d("NvGesture", "replay: speed shift released -> $speed")
+        }
+        controlsTick++
+    }
     // R1（2026-11-15 极简样式）：显式选速统一提交——提取自 SpeedSheet.onPick 重复段，供
     // 面板与契约 onSetSpeed（极简档倍速三件套经 nvSpeedStep 步进后直设）共用。五动作原序：
     // ①speed 镜像（本地 UI 态手动赋值——缺此三件套标签不刷新）②清长按倍速双态 ③引擎设速
@@ -1418,7 +1431,7 @@ fun PlayerScreen(
             onDoubleTapCenter = {
                 // 2026-09-20 三区双击：中间区 = 播放/暂停（与底栏暂停键同语义；区宽 1/2→3/5，2026-10-16）。
                 // 经 togglePlayViaEngine 活跃引擎兜底：引擎重建后旧 player 已释放，直调会静默失效
-                togglePlayViaEngine()
+                togglePlayViaEngine(onReplayFromEnd)
                 controlsTick++
             },
             onSpeedShiftStart = { fast ->
@@ -1865,7 +1878,7 @@ fun PlayerScreen(
             onBack = onBack,
             onTogglePlay = {
                 // 同款活跃引擎兜底（与双击中间区共用入口）
-                togglePlayViaEngine()
+                togglePlayViaEngine(onReplayFromEnd)
                 controlsTick++
             },
             onSkipBy = { delta ->
@@ -2098,7 +2111,7 @@ fun PlayerScreen(
                             speed = speed,
                             onTogglePlay = {
                                 // 同款活跃引擎兜底（与双击中间区共用入口）
-                                togglePlayViaEngine()
+                                togglePlayViaEngine(onReplayFromEnd)
                                 controlsTick++
                             },
                             onSeek = { target ->
@@ -2590,6 +2603,23 @@ internal data class MissingVideoTrack(val message: UiMessage, val softDecoderRet
  * 文件）——保证轨道选择流程已完成，排除起播竞态误报。
  */
 /** 音轨缺失判定（常路）：结构满足 + duration 已知（护栏防起播竞态误判） */
+/**
+ * 播放/暂停落点（2026-12-24）：播完态（无下一集停在末尾）按播放 = 回到开头重播。
+ * ExoPlayer 在 STATE_ENDED 下 play() 无效（见 PlaybackFeatures.shouldReplayAtEnd），
+ * 此前播放键/双击中间区表现为没反应。onReplay = 宿主的播完收口（清 AB 循环等）。
+ */
+private fun togglePlayerOrReplay(p: Player, onReplay: () -> Unit) {
+    when {
+        p.isPlaying -> p.pause()
+        PlaybackFeatures.shouldReplayAtEnd(p.playbackState, p.isPlaying) -> {
+            p.seekTo(0)
+            p.play()
+            onReplay()
+        }
+        else -> p.play()
+    }
+}
+
 private fun audioTrackMissing(tracks: Tracks, durationMs: Long): Boolean =
     durationMs > 0L && audioMissingShape(tracks)
 

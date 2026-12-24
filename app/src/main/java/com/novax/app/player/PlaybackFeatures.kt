@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.Player
 
 /**
  * 播放功能状态持有器（2026-09-28 审计 A 收敛）：AB 循环/睡眠定时/长按倍速+下滑锁定。
@@ -86,6 +87,14 @@ class PlaybackFeatures {
             val a = loopAMs.coerceAtLeast(0L)
             return if (positionMs > a) a else null
         }
+
+        /**
+         * 播放键在播完态的语义（纯，2026-12-24）：播完（无下一集）后按播放 = 从头重播。
+         * ExoPlayer 在 STATE_ENDED 下 play() 只改 playWhenReady、不回开头（media3 1.8.0
+         * ExoPlayerImplInternal 对 ENDED 无分支，注释写明要靠 seek 恢复），旧实现表现为按键无反应。
+         */
+        fun shouldReplayAtEnd(playbackState: Int, isPlaying: Boolean): Boolean =
+            !isPlaying && playbackState == Player.STATE_ENDED
 
         /** 睡眠定时到期判定（纯）：deadline -1 = 未启用 */
         fun sleepFired(sleepDeadlineMs: Long, nowMs: Long): Boolean =

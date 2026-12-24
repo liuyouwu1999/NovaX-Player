@@ -1,5 +1,6 @@
 package com.novax.app.player
 
+import androidx.media3.common.Player
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,6 +50,17 @@ class PlaybackFeaturesTest {
         assertTrue(f.setLoopB(90_000L))
         assertEquals(60_000L, f.loopAMs)       // 已设的 A 不被改写
         assertEquals(90_000L, f.loopBMs)
+    }
+
+    // ---- 播完态播放键 ----
+
+    @Test
+    fun `播完态按播放从头重播`() {
+        // ExoPlayer 在 STATE_ENDED 下 play() 不回开头，播放键需走重播分支
+        assertTrue(PlaybackFeatures.shouldReplayAtEnd(Player.STATE_ENDED, isPlaying = false))
+        assertFalse(PlaybackFeatures.shouldReplayAtEnd(Player.STATE_READY, isPlaying = false))    // 普通暂停
+        assertFalse(PlaybackFeatures.shouldReplayAtEnd(Player.STATE_BUFFERING, isPlaying = false)) // 起播缓冲
+        assertFalse(PlaybackFeatures.shouldReplayAtEnd(Player.STATE_ENDED, isPlaying = true))      // 不可能态不误判
     }
 
     // ---- 睡眠定时到期判定 ----
