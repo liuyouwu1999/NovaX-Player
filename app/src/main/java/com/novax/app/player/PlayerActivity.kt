@@ -601,13 +601,19 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                                         }
                                     }
                                 }
+                                // 2026-12-24：播放中途转软解的从当前位置继续——位置必须在移交前取
+                                //（handOffToFallback 会释放引擎）
+                                val resumeMs = retryStartMs(
+                                    p,
+                                    if (p.positionMs > 0L) p.positionMs else pendingResumeMs,
+                                )
                                 // 移交兜底内核前显式收口旧引擎（BUG-C-R9-02/MG-B：旧 Exo 引擎
                                 // 必须立即落库停服，否则与 libVLC 双路并行出声、通知控制旧集）
                                 PlaybackService.handOffToFallback()
                                 RmvbPlayerActivity.start(
                                     this@PlayerActivity,
                                     title = p.title,
-                                    positionMs = if (p.positionMs > 0L) p.positionMs else pendingResumeMs,
+                                    positionMs = resumeMs,
                                     sourceId = p.novax?.first,
                                     sourcePath = p.novax?.second,
                                     localPath = p.novax?.let { null } ?: p.url.substringBefore('?'),
@@ -637,11 +643,18 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
-    /** P2（错误态重试语义）：真重试 = 重建引擎/重新 prepare；「返回」才 finish。
+    /**
+     * P2（错误态重试语义）：真重试 = 重建引擎/重新 prepare；「返回」才 finish。
      * 2026-09-28 P0-2：重试也是一次起播——计量网络下重新过闸门（此前只拦首次起播，
-     * Wi-Fi 起播后网络切蜂窝的「重试」会静默继续拉流） */
+     * Wi-Fi 起播后网络切蜂窝的「重试」会静默继续拉流）
+     *
+     * 2026-12-24：播放中途出错的从出错位置继续（裁决见 [RetryResume.startPosition]）——
+     * 此前固定用启动参数重起播，起始位置是本次打开时的位置。出错位置经流量确认框的
+     * 待裁决参数一并带上（pendingMeteredRetry 存的已是续播位置）。
+     */
     private fun restartPlayback() {
-        val p = lastStart ?: return
+        val base = lastStart ?: return
+        val p = base.copy(positionMs = retryStartMs(base, base.positionMs))
         novaxError = null
         lifecycleScope.launch {
             if (MeteredGate.needsConfirm(this@PlayerActivity, p.url, p.novax)) {
@@ -652,6 +665,24 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
             }
             startPlayback(p, readPrefs())
         }
+    }
+
+    /** 重试/转软解的起始位置：出错位置可用则从出错处继续，否则回 [openMs]（本次打开的起始位置） */
+    private fun retryStartMs(p: StartParams, openMs: Long): Long {
+        val (at, durationMs) = enginePositionFor(p) ?: return openMs
+        return RetryResume.startPosition(at, openMs, durationMs)
+    }
+
+    /**
+     * 活跃引擎就是 [p] 这个目标时的（当前位置, 时长）：出错后 ExoPlayer 留在 STATE_IDLE，
+     * 位置仍是出错处（源 IO 自愈同款取法，见 PlaybackEngine.onPlayerError）。
+     * 不是同一个目标（如切集失败时引擎还是上一集）或无引擎 = null。
+     * 不能用 [PlaybackService.hasActiveEngineFor]：它要求 READY/BUFFERING，出错后的 IDLE 会被判否。
+     */
+    private fun enginePositionFor(p: StartParams): Pair<Long, Long>? {
+        val eng = PlaybackService.activeEngine ?: return null
+        if (eng.isReleased || eng.videoUrl != p.url) return null
+        return runCatching { eng.player.currentPosition.coerceAtLeast(0L) to eng.player.duration }.getOrNull()
     }
 
     /** 流量确认框结果（2026-09-28 P0-2 收口；2026-10-11 三档化）：继续 = 按待裁决上下文起播；
