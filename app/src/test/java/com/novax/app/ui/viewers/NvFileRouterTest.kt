@@ -42,6 +42,17 @@ class NvFileRouterTest {
         }
     }
 
+    // ---- 2026-12-24：「播放所选」与单点同口径，视频和音频都算可播放 ----
+    @Test
+    fun `playable media covers video and audio only`() {
+        listOf("mp4", "mkv", "avi", "mp3", "flac", "m4a").forEach { ext ->
+            assertEquals(".$ext 应可播放", true, NvFileRouter.isPlayableMedia("a.$ext"))
+        }
+        listOf("jpg", "gif", "pdf", "srt", "smi", "txt", "dat").forEach { ext ->
+            assertEquals(".$ext 不应可播放", false, NvFileRouter.isPlayableMedia("a.$ext"))
+        }
+    }
+
     // ---- 音频（播放器音频模式，不进 ViewerActivity）----
     @Test
     fun `audio extensions route to AUDIO`() {

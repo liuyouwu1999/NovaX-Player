@@ -318,10 +318,9 @@ internal fun FileBrowserScreen(
             // BUG-C-R6-08：子目录搜索命中会与当前目录条目重复进两个列表，不去重删除确认框计数翻倍
             .distinctBy { it.path }
     }
-    val selectedVideos = remember(visible, state.selectedPaths) {
-        visible.filter {
-            !it.isDir && NvFileRouter.kindOf(it.name) == NvFileRouter.Kind.VIDEO && it.path in state.selectedPaths
-        }
+    // 「播放所选」的队列素材 = 选中的视频和音频（2026-12-24：此前只认视频，与单点口径不一致）
+    val selectedPlayable = remember(visible, state.selectedPaths) {
+        visible.filter { !it.isDir && NvFileRouter.isPlayableMedia(it.name) && it.path in state.selectedPaths }
     }
     // 「用其他应用打开」可用条件：恰选中 1 个本地非视频文件（C5 §5.4）
     val openWithEnabled = selectedEntries.size == 1 && isLocalSource &&
@@ -565,12 +564,7 @@ internal fun FileBrowserScreen(
                                             NvFileRouter.Kind.VIDEO, NvFileRouter.Kind.AUDIO -> {
                                                 // 2026-09-15 用户需求：文件夹内上/下切换 —— 同目录
                                                 //（当前排序/过滤后的可见列表）音视频按序入队
-                                                val queue = visible.filter {
-                                                    !it.isDir &&
-                                                        NvFileRouter.kindOf(it.name).let { k ->
-                                                            k == NvFileRouter.Kind.VIDEO || k == NvFileRouter.Kind.AUDIO
-                                                        }
-                                                }
+                                                val queue = visible.filter { !it.isDir && NvFileRouter.isPlayableMedia(it.name) }
                                                 val urls = queue.map { vm.playUrl(state.sourceId, it) }
                                                 val idx = queue.indexOfFirst { it.path == e.path }.coerceAtLeast(0)
                                                 onPlayInFolder(vm.playUrl(state.sourceId, e), urls, idx)
@@ -640,7 +634,7 @@ internal fun FileBrowserScreen(
             // 写忙态置灰（单飞闸拒绝无 toast，灰显即反馈）
             val barActions = mutableListOf<NvSelectionAction>()
             barActions += NvSelectionAction(stringResource(R.string.files_play_selected), Icons.Outlined.PlayCircle) {
-                if (selectedVideos.isEmpty()) {
+                if (selectedPlayable.isEmpty()) {
                     Toast.makeText(
                         context,
                         context.getString(R.string.files_no_playable_video),
@@ -648,7 +642,7 @@ internal fun FileBrowserScreen(
                     ).show()
                 } else {
                     // 2026-09-15：按列表顺序建播放队列连播（原二期 TODO 落地）
-                    val urls = selectedVideos.map { vm.playUrl(state.sourceId, it) }
+                    val urls = selectedPlayable.map { vm.playUrl(state.sourceId, it) }
                     onPlayInFolder(urls.first(), urls, 0)
                 }
             }

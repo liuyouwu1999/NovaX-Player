@@ -54,4 +54,13 @@ object NvFileRouter {
             else -> Kind.UNKNOWN
         }
     }
+
+    /**
+     * 可播放 = 视频或音频（2026-12-24）：文件页点开单个文件与多选底栏「播放所选」同一口径。
+     * 此前「播放所选」只认视频——单点音频能播、批量选了音频却提示没有可播放的视频。
+     */
+    fun isPlayableMedia(fileName: String): Boolean = when (kindOf(fileName)) {
+        Kind.VIDEO, Kind.AUDIO -> true
+        else -> false
+    }
 }
