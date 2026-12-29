@@ -1738,9 +1738,9 @@ fun PlayerScreen(
     }
 
     // 接键盘的播放快捷键（2026-12-24，参照平板端；按键表见 NvKeyShortcuts）。根节点持有焦点，
-    // 按键沿焦点链冒泡到这里处理：播放页里没有文本输入框；有焦点的按钮会先消费自己的
-    // 空格/回车（= 点它），其余键落到这里。方向键在这里被消费去做快进快退，不再承担
-    // 控件间的焦点导航。进组合即取焦点（触摸点击不抢焦点，根节点一直在焦点链上）
+    // 在隧道阶段先于焦点导航拿到按键（见下方 onPreviewKeyEvent 处的说明）：方向键恒定做
+    // 快进快退，不再承担控件间的焦点导航；空格/回车也恒定是播放暂停（有焦点的按钮不再
+    // 把它当成点击）。进组合即取焦点（触摸点击不抢焦点，根节点一直在焦点链上）
     val keyFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
     fun handlePlayerKey(e: KeyEvent): Boolean {
@@ -1762,6 +1762,12 @@ fun PlayerScreen(
                 aspect = AspectMode.entries[(aspect.ordinal + 1) % AspectMode.entries.size]
                 aspectTouched = true
                 uiScope.launch { runCatching { context.putPlayerPref(KEY_ASPECT_MODE, aspect.name) } }
+                // 键盘换档看不出换到了哪一档，toast 报档位（兜底页 cycleAspect 同口径）
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.player_aspect_toast, context.getString(aspect.labelRes)),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
             // 先关面板，再关极简 ⋯ 菜单（它与 sheet 是两份独立状态，漏了它会直接退出播放器），
             // 都没有才退出
@@ -1771,6 +1777,10 @@ fun PlayerScreen(
                 else -> onBack()
             }
         }
+        // 按键后唤起控制层并重置自动隐藏（2026-12-29 模拟器实测：控制层收起时按空格暂停，
+        // 画面停住而控制层不出现，分不清是暂停还是卡住；兜底页 keepControls 同口径）。
+        // 全锁态下 Esc 只关面板/退出，不唤起
+        if (!locked) controlsVisible = true
         controlsTick++
         return true
     }
