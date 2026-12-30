@@ -170,6 +170,28 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
     /** 流量确认框可见态（2026-09-28 仅 Wi-Fi 免确认播放）：确认前不起播，零流量 */
     private var meteredPrompt by mutableStateOf(false)
 
+    // 网络恢复自动重连（2026-12-30 重构）：状态机挂在 Activity 而不是 PlayerScreen。
+    // 重试时 novaxLoading=true 会把 PlayerScreen 移出组合，普通 remember 的状态每次归零
+    // ——3 次预算跨重试失效、网络「已见集合」也清空，重试必败的文件会再次死循环（独立复审 P1-2）。
+    // isNetworkError 记「当前错误是不是网络类」，由 PlayerScreen 报上来；armed 只由状态机管。
+    private var autoReconnectNetError by mutableStateOf(false)
+    private val autoReconnect: NvAutoReconnect = NvAutoReconnect(
+        onRetry = {
+            // 与手动「重试」相同的真重试路径（重建引擎）；错误态与加载态由 restartPlayback 自己置位
+            android.util.Log.w("NvPerf", "auto reconnect: retrying")
+            restartPlayback()
+        },
+        onAutoRetry = {
+            android.widget.Toast.makeText(
+                applicationContext,
+                getString(R.string.player_reconnected_toast),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        },
+    )
+    private var autoReconnectNetCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private val netRecoveryTracker = NvNetworkRecoveryTracker<android.net.Network>()
+
     // 隐私锁（Task 12）：起播闸状态。privacyLocked=面板在场；privacyRuleIds=待解锁规则清单
     //（面板回调解锁后经会话登记 + 世代守卫补扫放行）
     private var privacyLocked by mutableStateOf(false)
@@ -401,6 +423,11 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
 
         // P2 修复（主线程 runBlocking 卡起播）：预热设置内存缓存，起播超时等读缓存快照（非阻塞）
         warmPlayerPrefsCache()
+
+        // 网络恢复自动重连监听（2026-12-30）：随 Activity 注册一次、整个会话常驻。
+        // 判定用 NvNetworkRecoveryTracker：注册时系统补发的初始 onAvailable 先登记成基线、
+        // 不算恢复；只有断过后重新出现 / 全新出现的网络才触发一次自动重试（独立复审 P1-1）。
+        registerAutoReconnectWatch()
 
         // 2026-09-29 FFmpeg 音频升级迁移：清「音轨」类旧软解路由记忆（一次性，幂等）。
         // 必须挂 App 级 scope（真机教训）：软解记忆直连路由在 onCreate 后 ~190ms 内 finish()，
@@ -639,6 +666,18 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                             { switchQueueVideo(1) }
                         } else null,
                         onBack = { requestExit() },
+                        // 网络恢复自动重连（2026-12-30 上提状态机到本 Activity）：本页只上报
+                        onAutoReconnectFatal = { isNet ->
+                            autoReconnectNetError = isNet
+                            autoReconnect.onFatalError(isNet)
+                        },
+                        onAutoReconnectStarted = { autoReconnect.onPlaybackStarted() },
+                        onAutoReconnectManual = { autoReconnect.onManualRetry() },
+                        autoReconnectBudgetLeft = autoReconnect.attempts < 3,
+                        // 远程目标 = http(s) 或 novax://（SMB/WebDAV/SFTP/Jellyfin 源）；本地路径不是
+                        remoteTarget = (lastStart?.url ?: params.url).let {
+                            it.startsWith("http://", true) || it.startsWith("https://", true) || it.startsWith("novax://")
+                        },
                         onRetry = { restartPlayback() },
                         pendingLoadSeek = pendingLoadSeek,
                         pendingLoadPlayPause = pendingLoadPlayPause,
@@ -1923,6 +1962,7 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
      */
     override fun onDestroy() {
         Log.d("NvPerf", "PlayerActivity onDestroy id=${identityHash()} isFinishing=$isFinishing")
+        unregisterAutoReconnectWatch()
         cancelPendingPipReenter()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -1936,6 +1976,49 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
             PlaybackService.onHostFinished()
         }
         super.onDestroy()
+    }
+
+    /**
+     * 网络恢复监听（2026-12-30）。注册一次、随 Activity 存活；Activity 销毁时反注册。
+     * 提前用当前在线网络填基线，注册回调时系统立刻补发的那条 onAvailable 因此不会是「恢复」。
+     * 只有 armed（当前错误是网络类）时才去调状态机，其余情况只更新在线集合。
+     */
+    private fun registerAutoReconnectWatch() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        runCatching {
+            @Suppress("DEPRECATION")
+            netRecoveryTracker.baseline(cm.allNetworks.toList())
+        }
+        val request = android.net.NetworkRequest.Builder()
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                mainHandler.post {
+                    val recovered = netRecoveryTracker.onAvailable(network)
+                    if (recovered && autoReconnectNetError) {
+                        autoReconnect.onNetworkAvailable()
+                    }
+                }
+            }
+            override fun onLost(network: android.net.Network) {
+                mainHandler.post { netRecoveryTracker.onLost(network) }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(request, cb)
+            autoReconnectNetCallback = cb
+        }
+    }
+
+    private fun unregisterAutoReconnectWatch() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        autoReconnectNetCallback?.let { runCatching { cm?.unregisterNetworkCallback(it) } }
+        autoReconnectNetCallback = null
     }
 
     /** 日志用实例标识：切方向时对比 onCreate/onDestroy 的 id 即可判定是否真被重建 */

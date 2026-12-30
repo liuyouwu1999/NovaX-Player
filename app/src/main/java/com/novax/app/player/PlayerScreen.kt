@@ -6,10 +6,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -324,6 +320,19 @@ fun PlayerScreen(
     pendingLoadSeek: PlayerKeyAction? = null,
     pendingLoadPlayPause: Boolean = false,
     onPendingLoadKeysConsumed: () -> Unit = {},
+    /** 网络恢复自动重连（2026-12-30 上提到宿主，独立复审 P1-2）：状态机与网络监听在
+     *  PlayerActivity 里存活（重试时本页会离组重建，普通 remember 每次归零）。本页只上报：
+     *  致命错误是不是网络类（[onAutoReconnectFatal]）、真的播起来了（[onAutoReconnectStarted]）、
+     *  用户手动点了重试（[onAutoReconnectManual]）。全为 null = 无宿主（旧调用方零变化） */
+    onAutoReconnectFatal: ((Boolean) -> Unit)? = null,
+    onAutoReconnectStarted: (() -> Unit)? = null,
+    onAutoReconnectManual: (() -> Unit)? = null,
+    /** 自动重连是否还剩预算（宿主状态机 attempts < 3）：决定错误层是否显示「网络恢复后将
+     *  自动重连（最多 3 次）」提示 */
+    autoReconnectBudgetLeft: Boolean = false,
+    /** 当前播放目标是否远程地址（http/https/novax://）——本地文件的源 IO 错误重试不会自己
+     *  好，归为非网络类：不挂自动重连也不显示「网络恢复后自动重连」提示 */
+    remoteTarget: Boolean = false,
 ) {
     val player = engine.player
     val context = LocalContext.current
@@ -677,22 +686,13 @@ fun PlayerScreen(
     // 2026-09-18 双内核：容器解析类错误 → 提示可转 libVLC 软解内核重试
     var fallbackRetryable by remember(engine) { mutableStateOf(false) }
 
-    // ---- 网络恢复自动重连（2026-09-17 用户需求，调研 backlog 项）----
+    // ---- 网络恢复自动重连（2026-09-17 用户需求；2026-12-30 重构）----
     // 状态机在 NvAutoReconnect（纯逻辑，单测覆盖）：预算 3 次防无限循环，播放成功即重置。
-    // 此处只剩接线：致命错误分类入状态机；系统网络恢复事件驱动自动重试。
+    // 2026-12-30：状态机与网络监听挪到宿主 PlayerActivity（重试时本页会离组重建，普通
+    // remember 的状态每次归零 → 预算失效死循环，独立复审 P1-2）。本页只做两件事：
+    // ①引擎报致命错误时告诉她是不是网络类；②真的播起来了（onIsPlayingChanged(true)）时
+    // 重置预算。自动重试由宿主调用 restartPlayback() 完成（和手动重试同路径）。
     var lastFatalWasNetwork by remember { mutableStateOf(false) }
-    val autoReconnect = remember {
-        NvAutoReconnect(
-            onRetry = {
-                errorMessage = null
-                isBuffering = true
-                onRetry()   // 真重试——宿主重建引擎
-            },
-            onAutoRetry = {
-                Toast.makeText(context, context.getString(R.string.player_reconnected_toast), Toast.LENGTH_SHORT).show()
-            },
-        )
-    }
 
     // ---- AB 循环 + 睡眠定时（2026-09-17 功能项，调研 backlog）----
     // AB 循环：跟随引擎（换集/重建后清空）；B 点越过即跳回 A（心跳内判定）。
@@ -923,11 +923,13 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                // 2026-12-30：自动重连预算只在「真的播起来了」时重置。原先在
-                // LaunchedEffect(isPlaying, errorMessage) 里按状态值重置：isPlaying 初值
+                // 2026-12-30：自动重连预算只在「真的播起来了」时重置（上提的宿主状态机）。
+                // 原先在 LaunchedEffect(isPlaying, errorMessage) 里按状态值重置：isPlaying 初值
                 // 就是 true，重试清空 errorMessage 的那一帧又立刻满足条件，预算被清零，
                 // 遇到永远失败的文件（截断 mp4 等）自动重试永不停止（真机 14 秒 130 次）。
-                if (playing) autoReconnect.onPlaybackStarted()
+                if (playing) {
+                    onAutoReconnectStarted?.invoke()
+                }
             }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                 // 2026-09-15 D4：软字幕 cue 输出（此前只选轨无渲染层——外挂/内嵌软字幕不显示）
@@ -1018,16 +1020,18 @@ fun PlayerScreen(
                 cause = cause.cause
                 depth++
             }
-            lastFatalWasNetwork = isNetworkRecoverableErrorCode(error.errorCode)   // 自动重连判定依据
-            autoReconnect.onFatalError(lastFatalWasNetwork)
+            // 自动重连判定：只有远程目标 + 网络类错误才自动重试（本地文件的 IO 错误重试
+            // 不会恢复，且没有「网络恢复」事件可等——2026-12-30 截断 mp4 事故的其中一类）
+            lastFatalWasNetwork = remoteTarget && isNetworkRecoverableErrorCode(error.errorCode)
+            onAutoReconnectFatal?.invoke(lastFatalWasNetwork)
             errorMessage = errorMessageFor(error)
             fallbackRetryable = fallbackRetryableFor(error)
         }
         // 出帧看门狗信号源改为下方的独立 DisposableEffect 注册（需随 engine 变化重挂）
         // 补空窗：引擎创建后、本接线生效前已发生的最终错误（如初始 prepare 即失败）
         engine.consumePendingFatalError()?.let {
-            lastFatalWasNetwork = isNetworkRecoverableErrorCode(it.errorCode)
-            autoReconnect.onFatalError(lastFatalWasNetwork)
+            lastFatalWasNetwork = remoteTarget && isNetworkRecoverableErrorCode(it.errorCode)
+            onAutoReconnectFatal?.invoke(lastFatalWasNetwork)
             errorMessage = errorMessageFor(it)
             fallbackRetryable = fallbackRetryableFor(it)   // 与 onFatalError 同规则（此前漏置，软解按钮不出现）
         }
@@ -1037,40 +1041,6 @@ fun PlayerScreen(
         }
     }
 
-    // ---- 网络恢复自动重连（调研 backlog 项，2026-09-17）----
-    // 仅当致命错误为网络类时自动重试：WiFi/数据/以太网任一恢复 → 交给 NvAutoReconnect
-    // 状态机（预算 3 次防无限循环）自动走与「重试」按钮相同的真重试。
-    // 监听常驻、只认真实变化（2026-12-30 真机修复）：registerNetworkCallback 注册时会
-    // 立刻把当前已连的网络回调一遍 onAvailable——原先随错误态才注册，错误层每弹一次
-    // 就被当成一次「网络恢复」立即自动重试；文件本身坏（截断 mp4 等）时重试必败→再弹
-    // 错误→再注册→再立即重试，死循环（真机实测 14 秒 130 次 startPlayback）。改为
-    // 组合期注册一次，记下已见网络；只有 onLost 之后重新出现的网络才算「网络恢复」。
-    val seenNetworks = remember { mutableSetOf<Network>() }
-    DisposableEffect(engine) {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val mainHandler = Handler(Looper.getMainLooper())
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-            .build()
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                mainHandler.post {
-                    val isNew = seenNetworks.add(network)
-                    if (isNew && errorMessage != null && lastFatalWasNetwork) {
-                        autoReconnect.onNetworkAvailable()
-                    }
-                }
-            }
-            override fun onLost(network: Network) {
-                mainHandler.post { seenNetworks.remove(network) }
-            }
-        }
-        runCatching { cm.registerNetworkCallback(request, callback) }
-        onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
-    }
     // 位置/缓冲心跳：长按倍速期间提速到 200ms，底部进度条与倍速同速推进（C6 §2.3 修订）
     // 2026-09-15 追加：片尾卡住看门狗（见 onPlaybackFinished 上方注释）——真机复现的
     // 「播到文件尾永不出 ENDED」死锁在此收口，否则用户面对永久黑屏只能退出重进。
@@ -2458,7 +2428,7 @@ fun PlayerScreen(
                         retryText = stringResource(R.string.player_retry),
                         onRetry = if (fallbackUsable) null else {
                             {
-                                autoReconnect.onManualRetry()   // 手动重试与自动重连互斥
+                                onAutoReconnectManual?.invoke()   // 手动重试与自动重连互斥
                                 errorMessage = null
                                 isBuffering = true
                                 onRetry()   // P2：真重试——宿主重建引擎/重新 prepare（修复 novax 假重试）
@@ -2473,7 +2443,7 @@ fun PlayerScreen(
                             modifier = Modifier.height(44.dp),
                         )
                     }
-                    if (lastFatalWasNetwork) {
+                    if (lastFatalWasNetwork && autoReconnectBudgetLeft) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             stringResource(R.string.player_auto_reconnect_hint),
