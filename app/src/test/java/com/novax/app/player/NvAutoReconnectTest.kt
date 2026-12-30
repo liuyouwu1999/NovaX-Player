@@ -95,4 +95,16 @@ class NvAutoReconnectTest {
         c.onNetworkAvailable()
         assertEquals(0, retried)
     }
+
+    @Test
+    fun `repeated failures never reset the budget without a real playback start`() {
+        // 2026-12-30 真机事故：永远失败的目标（截断 mp4）每次重试必败→再武装→再重试。
+        // 预算只能靠 onPlaybackStarted（真的播起来）重置；onFatalError/onNetworkAvailable 都不行。
+        val c = newController(maxAttempts = 3)
+        repeat(10) {
+            c.onFatalError(isNetwork = true)
+            c.onNetworkAvailable()
+        }
+        assertEquals(3, retried)
+    }
 }

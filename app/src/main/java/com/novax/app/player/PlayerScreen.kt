@@ -921,7 +921,14 @@ fun PlayerScreen(
         // isBuffering 卡 true，与黑幕互相掩护成「永远加载中」——回组按引擎实际状态收敛
         if (player.playbackState == Player.STATE_READY) isBuffering = false
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                // 2026-12-30：自动重连预算只在「真的播起来了」时重置。原先在
+                // LaunchedEffect(isPlaying, errorMessage) 里按状态值重置：isPlaying 初值
+                // 就是 true，重试清空 errorMessage 的那一帧又立刻满足条件，预算被清零，
+                // 遇到永远失败的文件（截断 mp4 等）自动重试永不停止（真机 14 秒 130 次）。
+                if (playing) autoReconnect.onPlaybackStarted()
+            }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                 // 2026-09-15 D4：软字幕 cue 输出（此前只选轨无渲染层——外挂/内嵌软字幕不显示）
                 cues = cueGroup
@@ -1031,13 +1038,15 @@ fun PlayerScreen(
     }
 
     // ---- 网络恢复自动重连（调研 backlog 项，2026-09-17）----
-    // 仅当致命错误为网络类时挂系统网络监听：WiFi/数据/以太网任一恢复 → 交给
-    // NvAutoReconnect 状态机（预算 3 次防无限循环）自动走与「重试」按钮相同的真重试。
-    // 非网络类错误（文件不存在/解码失败等）不挂监听，保持手动。
-    DisposableEffect(engine, errorMessage != null, lastFatalWasNetwork) {
-        if (errorMessage == null || !lastFatalWasNetwork) {
-            return@DisposableEffect onDispose { }
-        }
+    // 仅当致命错误为网络类时自动重试：WiFi/数据/以太网任一恢复 → 交给 NvAutoReconnect
+    // 状态机（预算 3 次防无限循环）自动走与「重试」按钮相同的真重试。
+    // 监听常驻、只认真实变化（2026-12-30 真机修复）：registerNetworkCallback 注册时会
+    // 立刻把当前已连的网络回调一遍 onAvailable——原先随错误态才注册，错误层每弹一次
+    // 就被当成一次「网络恢复」立即自动重试；文件本身坏（截断 mp4 等）时重试必败→再弹
+    // 错误→再注册→再立即重试，死循环（真机实测 14 秒 130 次 startPlayback）。改为
+    // 组合期注册一次，记下已见网络；只有 onLost 之后重新出现的网络才算「网络恢复」。
+    val seenNetworks = remember { mutableSetOf<Network>() }
+    DisposableEffect(engine) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val mainHandler = Handler(Looper.getMainLooper())
         val request = NetworkRequest.Builder()
@@ -1049,18 +1058,18 @@ fun PlayerScreen(
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 mainHandler.post {
-                    if (errorMessage != null && lastFatalWasNetwork) {
+                    val isNew = seenNetworks.add(network)
+                    if (isNew && errorMessage != null && lastFatalWasNetwork) {
                         autoReconnect.onNetworkAvailable()
                     }
                 }
             }
+            override fun onLost(network: Network) {
+                mainHandler.post { seenNetworks.remove(network) }
+            }
         }
         runCatching { cm.registerNetworkCallback(request, callback) }
         onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
-    }
-    // 播放成功即重置自动重连预算（同一次观看中的多次断网各自享有全额额度）
-    LaunchedEffect(isPlaying, errorMessage) {
-        if (isPlaying && errorMessage == null) autoReconnect.onPlaybackStarted()
     }
     // 位置/缓冲心跳：长按倍速期间提速到 200ms，底部进度条与倍速同速推进（C6 §2.3 修订）
     // 2026-09-15 追加：片尾卡住看门狗（见 onPlaybackFinished 上方注释）——真机复现的

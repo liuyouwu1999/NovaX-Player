@@ -27,7 +27,12 @@ class NvAutoReconnect(
     var armed: Boolean = false
         private set
 
-    /** 致命错误落地：isNetwork=true 时武装 */
+    /**
+     * 致命错误落地：isNetwork=true 时武装。
+     * 预算由**真实播放成功**（[onPlaybackStarted]）重置，不由「准备重试」重置——
+     * 重试一次就清零预算的话，永远失败的目标会无限重试（2026-12-30 真机：截断 mp4 在
+     * 主播放器里 14 秒自动重试 130 次）。所以这里不动 attempts。
+     */
     fun onFatalError(isNetwork: Boolean) {
         armed = isNetwork
     }
