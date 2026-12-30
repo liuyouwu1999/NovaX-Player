@@ -699,7 +699,13 @@ internal fun FileBrowserScreen(
                 }
             }
             barActions += NvSelectionAction(stringResource(R.string.files_deselect_all), Icons.Outlined.Deselect) { vm.clearSelection() }
-            NvSelectionBar(actions = barActions)
+            // 2026-12-30 真机实测：多选底栏贴在屏幕最底下，被应用级悬浮底栏胶囊盖住上半截
+            // （图标与胶囊重叠、标签被手势条切掉）。按全仓既定公式抬到胶囊上方，与
+            // 「移动到…」选择器、添加源向导底部的处理一致
+            NvSelectionBar(
+                actions = barActions,
+                modifier = Modifier.padding(bottom = com.novax.app.ui.glass.rememberNvGlassBottomPadding()),
+            )
         }
         }
         // 顶栏三态（悬浮玻璃层，Box 末尾声明做内容兄弟）：多选 NvSelectionTopBar（面包屑隐藏）
