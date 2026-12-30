@@ -3083,10 +3083,12 @@ class RmvbPlayerActivity : ComponentActivity() {
             // visible 复用 uiControlsVisible && uiError == null 同表达式
             //（全锁/半锁/错误态随控制层同隐藏）；fade 时长/缓动与顶/底栏同款、不带 slide；
             // 屏高取法=BoxWithConstraints.maxHeight（真实布局约束，折叠/分屏安全）
+            // ⋯菜单开着时两侧按钮列不显示（2026-12-30，与主播放器同口径）：菜单卡和侧列各画
+            // 各的，竖屏时菜单边会从右列一颗钮中间穿过露出半截；菜单开着侧列本来就不能点
             if (uiControlStyle == NvControlStyle.MINIMAL) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     AnimatedVisibility(
-                        visible = uiControlsVisible && uiError == null,
+                        visible = uiControlsVisible && uiError == null && !uiQuickMenuOpen,
                         enter = fadeIn(tween(NvMotion.DurationSlow, easing = NvMotion.CurveDecelerate)),
                         exit = fadeOut(tween(NvMotion.DurationNormal, easing = NvMotion.CurveAccelerate)),
                         modifier = Modifier.align(Alignment.CenterStart),
@@ -3094,7 +3096,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                         MinimalSideRail(controlContract)
                     }
                     AnimatedVisibility(
-                        visible = uiControlsVisible && uiError == null,
+                        visible = uiControlsVisible && uiError == null && !uiQuickMenuOpen,
                         enter = fadeIn(tween(NvMotion.DurationSlow, easing = NvMotion.CurveDecelerate)),
                         exit = fadeOut(tween(NvMotion.DurationNormal, easing = NvMotion.CurveAccelerate)),
                         modifier = Modifier.align(Alignment.CenterEnd),

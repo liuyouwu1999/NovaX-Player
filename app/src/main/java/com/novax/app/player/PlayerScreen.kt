@@ -2331,10 +2331,13 @@ fun PlayerScreen(
         //（侧列无上下缘语义，不带 slide）。屏高取法=BoxWithConstraints.maxHeight：与 root Box
         // 实际布局约束一致（折叠/分屏/多窗口下跟真实可用高走），优于 LocalConfiguration 名义值；
         // 全屏透明容器零 pointerInput 零热区
+        // ⋯菜单开着时两侧按钮列不显示（2026-12-30）：菜单卡和侧列各画各的，竖屏时菜单边正好从
+        // 右列一颗钮中间穿过，露出半截；而且菜单开着侧列本来就不能点（全屏拦截层盖着），画着
+        // 只会误导。关菜单后侧列淡入回来
         if (controlStyle == NvControlStyle.MINIMAL) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 AnimatedVisibility(
-                    visible = controlsShown,
+                    visible = controlsShown && !quickMenuOpen,
                     enter = fadeIn(tween(NvMotion.DurationSlow, easing = NvMotion.CurveDecelerate)),
                     exit = fadeOut(tween(NvMotion.DurationNormal, easing = NvMotion.CurveAccelerate)),
                     modifier = Modifier.align(Alignment.CenterStart),
@@ -2342,7 +2345,7 @@ fun PlayerScreen(
                     MinimalSideRail(controlContract)
                 }
                 AnimatedVisibility(
-                    visible = controlsShown,
+                    visible = controlsShown && !quickMenuOpen,
                     enter = fadeIn(tween(NvMotion.DurationSlow, easing = NvMotion.CurveDecelerate)),
                     exit = fadeOut(tween(NvMotion.DurationNormal, easing = NvMotion.CurveAccelerate)),
                     modifier = Modifier.align(Alignment.CenterEnd),
