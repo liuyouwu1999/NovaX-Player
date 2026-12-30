@@ -349,6 +349,25 @@ class RmvbPlayerActivity : ComponentActivity() {
     private var maxTimeSeenMs = 0L
 
     /**
+     * 页面画出来之前、或片长还没读出来时（刚打开那一两秒）按的快进/快退：记的是相对当前位置的
+     * 偏移量，起播（Event.Playing）后在续播点的基础上补做。切集时清掉，不会带到下一片。
+     */
+    private var pendingSeekDeltaMs: Long? = null
+
+    /**
+     * 页面画出来之前按的快进/快退次数（右 +1、左 −1）。这里只记次数，不折算成毫秒：接住键的时候
+     * 设置缓存可能还没热（进程被系统回收后直接恢复到本页），按默认 15 秒折算会和用户设置的秒数
+     * 不一致；等起播补做时再用已加载的设置换算。
+     */
+    private var pendingEarlySeekSteps = 0
+
+    /** 页面画出来之前按的播放暂停：起播后补做成暂停（按两下抵消） */
+    private var pendingPlayPause = false
+
+    /** 播放页是否已画出来并在收按键；之前按的播放键由 [onKeyDown] 先接住（2026-12-30） */
+    private var keysReady = false
+
+    /**
      * 这个时刻之前，TimeChanged 不抬高 [maxTimeSeenMs]。跳转前已发出的位置事件可能晚到几毫秒
      * （2026-12-30 模拟器实测：快进后 +3ms 到了一条跳转前的位置），往回跳时会把已经退回去的
      * 最远位置又抬回去；换片瞬间是同一个机制。新位置的正常事件最快约 270ms 一条、换片后
@@ -533,6 +552,15 @@ class RmvbPlayerActivity : ComponentActivity() {
         sourcePath = intent.getStringExtra(EXTRA_SOURCE_PATH)
         localPath = intent.getStringExtra(EXTRA_LOCAL_PATH)
         entryMeteredConfirmed = intent.getBooleanExtra(EXTRA_METERED_CONFIRMED_START, false)
+        // 主播放页加载窗口里按的键随路由带过来（见 EXTRA_PENDING_SEEK），起播后补做。只在首次创建时读：
+        // 系统回收后恢复时还是同一个 intent，再读一遍会把补做过的快进重做一次
+        if (savedInstanceState == null) {
+            when (intent.getStringExtra(EXTRA_PENDING_SEEK)) {
+                PlayerKeyAction.SEEK_FORWARD.name -> pendingEarlySeekSteps += 1
+                PlayerKeyAction.SEEK_BACK.name -> pendingEarlySeekSteps -= 1
+            }
+            pendingPlayPause = intent.getBooleanExtra(EXTRA_PENDING_PAUSE, false)
+        }
         // §2 取证注入(release 无此路径):模拟器无法自然构造真死区(5388eea 挂账),
         // 强制进假终分支以验证下游全链(停心跳/写库门/resetAbLoop 同形/重播从头)
         if (BuildConfig.DEBUG) {
@@ -607,7 +635,10 @@ class RmvbPlayerActivity : ComponentActivity() {
                     // 接键盘的播放快捷键（2026-12-24，主播放器 PlayerScreen 同口径；按键表见
                     // NvKeyShortcuts）：透明根节点持有焦点收按键（本页无文本输入框）
                     val keyFocus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+                    LaunchedEffect(Unit) {
+                        runCatching { keyFocus.requestFocus() }
+                        keysReady = true
+                    }
                     Box(
                         Modifier
                             .focusRequester(keyFocus)
@@ -874,6 +905,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                     "startup watchdog: no Playing in ${START_WATCHDOG_MS}ms → stop source+player, fail",
                 )
                 runCatching { proxy?.stop() }
+                lastExplicitStopAt = android.os.SystemClock.elapsedRealtime()
                 runCatching { vlcPlayer?.stop() }
                 fail(getString(R.string.player_err_stalled))
             }
@@ -1447,26 +1479,51 @@ class RmvbPlayerActivity : ComponentActivity() {
                     captureVideoTrackInfo()
                     if (!resumeApplied) {
                         resumeApplied = true
+                        val len = runCatching { vlcPlayer?.length }.getOrNull() ?: 0L
+                        // 续播点先裁决出来（2026-10-12 静态片尾裁决 spec §4.2a：metadata 时长不可信，
+                        // 以 libVLC 实测 length 复核；落在片尾区就从头播、不亮续播横幅 §3.6）
+                        var resumeFrom = 0L
                         if (applyStartResume && startPositionMs > 0) {
-                            val len = runCatching { vlcPlayer?.length }.getOrNull() ?: 0L
                             if (isRmvbTailZoneResume(startPositionMs, len)) {
-                                // 2026-10-12 静态片尾裁决（spec §4.2a）：metadata 时长不可信，
-                                // 以 libvlc 实测 length 复核；从头播、不亮续播横幅（§3.6）
                                 Log.w("NvPerf", "rmvb tail-zone resume -> from 0 (len=$len, saved=$startPositionMs)")
                                 startPositionMs = 0L
                             } else {
-                                Log.w("NvRmvb", "start resume: seek -> ${startPositionMs}ms (len=$len)")
-                                vlcPlayer?.time = startPositionMs
-                                armResumeSeekGuard(startPositionMs)
-                                // 横幅自 setupAndPlay 移入（spec §3.6）：seek 实际落位后才亮，
-                                // 裁决命中永不亮
-                                uiResumeBanner = true
-                                lifecycleScope.launch {
-                                    delay(5_000)
-                                    uiResumeBanner = false
-                                }
+                                resumeFrom = startPositionMs
                             }
                         }
+                        // 页面画出来之前、或片长还没读出来时按的快进/快退在这里补做：在续播点的基础上
+                        // 加这次的量（用户按的键优先）。手动跳转不武装假终守卫（同 userSeekTo）。
+                        // 次数在这里才按设置里的秒数折算（见 pendingEarlySeekSteps）
+                        val steps = pendingEarlySeekSteps
+                        pendingEarlySeekSteps = 0
+                        val stepSec = playerPrefsSnapshot()?.get(KEY_DOUBLE_TAP_SEC) ?: uiSkipSec
+                        val rawDelta = (pendingSeekDeltaMs ?: 0L) + steps * stepSec * 1000L
+                        pendingSeekDeltaMs = null
+                        val target = (resumeFrom + rawDelta).coerceAtLeast(0L)
+                        if (target != resumeFrom) {
+                            val t = if (len > 0L) target.coerceAtMost(len) else target
+                            maxTimeSeenMs = t
+                            maxHoldUntilMs = android.os.SystemClock.elapsedRealtime() + MAX_HOLD_MS
+                            Log.d("NvPerf", "rmvb deferred seek applied: $t (resume=$resumeFrom delta=$rawDelta len=$len)")
+                            vlcPlayer?.time = t
+                        } else if (resumeFrom > 0L) {
+                            Log.w("NvRmvb", "start resume: seek -> ${resumeFrom}ms (len=$len)")
+                            vlcPlayer?.time = resumeFrom
+                            armResumeSeekGuard(resumeFrom)
+                            // 横幅自 setupAndPlay 移入（spec §3.6）：seek 实际落位后才亮，
+                            // 裁决命中永不亮
+                            uiResumeBanner = true
+                            lifecycleScope.launch {
+                                delay(5_000)
+                                uiResumeBanner = false
+                            }
+                        }
+                    }
+                    // 页面画出来之前按的播放暂停：起播后补做成暂停
+                    if (pendingPlayPause) {
+                        pendingPlayPause = false
+                        runCatching { vlcPlayer?.pause() }
+                        Log.d("NvPerf", "rmvb early key applied: pause")
                     }
                     keepControls()
                     startHeartbeat()
@@ -1503,8 +1560,17 @@ class RmvbPlayerActivity : ComponentActivity() {
                     val len = runCatching { vlcPlayer?.length }.getOrNull() ?: 0L
                     val time = runCatching { vlcPlayer?.time }.getOrNull() ?: 0L
                     val state = runCatching { vlcPlayer?.playerState }.getOrNull() ?: -1
-                    val nearEnd = NvRmvbEndJudge.isRealEnd(
+                    // 状态读晚一步（2026-12-30 模拟器实测，重试之后那次播完）：事件经主线程转一手，
+                    // 页面来读状态时 VLC 可能已经从 Ended 翻成 Stopped，只认 Ended 会把真播完
+                    // 丢掉。本页自己调过 stop() 之后短窗内读到的 Stopped 才当残留；没调过 stop()
+                    // 却读到 Stopped，就是读晚了的播完，照样按 Ended 判（NvRmvbEndJudge.isEndedReading）
+                    val ended = NvRmvbEndJudge.isEndedReading(
                         state = state,
+                        sinceOwnStopMs = android.os.SystemClock.elapsedRealtime() - lastExplicitStopAt,
+                    )
+                    val stateForJudge = if (ended) NvRmvbEndJudge.STATE_ENDED else state
+                    val nearEnd = NvRmvbEndJudge.isRealEnd(
+                        state = stateForJudge,
                         directLenMs = len,
                         directTimeMs = time,
                         durationMs = uiDurationMs,
@@ -1513,7 +1579,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                     // 错误层在屏幕上、或正在重试/切集时，EndReached 一律不理：这时多半是上游断开
                     // 造成的提前 EOF，状态同样是 Ended，卡住的位置若落在片尾容差里，会被当成真播完，
                     // 在错误层背后直接切下一集（2026-12-30 真机实测：片尾拉流卡住、错误层弹出几秒
-                    // 后上游断开）。这件事修以前读成 0/0 被近尾门丢掉，不会切，这里补回同样的结果。
+                    // 后上游断开）。这件事在 9 月的近尾门下读成 0/0 被丢掉，不会切，这里保持同样的结果。
                     val switching = switchJob?.isActive == true
                     Log.d(
                         "NvPerf",
@@ -1521,10 +1587,9 @@ class RmvbPlayerActivity : ComponentActivity() {
                             "maxTime=$maxTimeSeenMs dur=$uiDurationMs handled=$endHandled " +
                             "switching=$switching err=${uiError != null}",
                     )
-                    if (!nearEnd || endHandled || switching || uiError != null) {
+                    if (endHandled || switching || uiError != null) {
                         return@runOnUiThread
                     }
-                    endHandled = true
                     // 2026-10-12 假终守卫（spec §4.2c）：三段式判别（静态复核/强形态/弱形态）。
                     // 命中=本会话从未播出画面，执行播完链会把没看过的内容标看完并跳走——
                     // 恢复为从头重播当前文件，与 retryFromError 同形（含计量闸门，§3.5）
@@ -1540,6 +1605,28 @@ class RmvbPlayerActivity : ComponentActivity() {
                             seekTargetMs = resumeSeekTargetMs,
                             lenAtEndMs = lenForGuard,
                         ))
+                    if (!nearEnd && !(ended && fakeTailHit)) {
+                        // 没到片尾就结束（2026-12-30）：状态是 Ended、时长已知、播过东西，却没播到
+                        // 片尾——网络流中途断开，或者文件本身不完整。以前这里什么都不做，画面停在
+                        // 最后一帧，没有提示也没法重试；现在报错误层，「重试」从停下的位置续播。
+                        // 时长未知的流不判（分不清是播完还是断流），维持原样。
+                        // 上面第二个条件：续播 seek 落进解不出的片尾时事件也是这个形态，只有
+                        // 「Ended + 守卫命中」才放它进去走从头重播；stop() 的残留（Stopped）即便
+                        // 守卫条件成立也不进，否则点重试会被劫持成从头重播。
+                        // 文案与卡死看门狗同口径：代理已报上游故障时显示那条原因——上游恢复时
+                        // onUpstreamRecovered 靠「uiError == 原因」比对自动收层，换句话就收不掉了；
+                        // 自动重连的武装在 onUpstreamFailure 里已经做过，这里不重复。
+                        if (NvRmvbEndJudge.isEndedEarly(stateForJudge, uiDurationMs, maxTimeSeenMs, nearEnd)) {
+                            Log.w(
+                                "NvPerf",
+                                "rmvb ended early: maxTime=$maxTimeSeenMs dur=$uiDurationMs " +
+                                    "upstream=${lastUpstreamError != null} -> error layer",
+                            )
+                            fail(lastUpstreamError ?: getString(R.string.player_rmvb_err_ended_early))
+                        }
+                        return@runOnUiThread
+                    }
+                    endHandled = true
                     if (fakeTailHit) {
                         Log.w("NvPerf", "rmvb FAKE tail end: target=$resumeSeekTargetMs maxSeen=$resumeSeekMaxTimeMs len=$lenForGuard forced=${BuildConfig.DEBUG && debugForceFakeTail} -> replay from 0")
                         resetResumeSeekGuard()
@@ -1587,7 +1674,8 @@ class RmvbPlayerActivity : ComponentActivity() {
                     //  看门狗的 playing-frozen 条件来不及满足——本路径是网络死亡的主武装点）
                     autoReconnect.onFatalError(lastUpstreamError != null)
                     if (autoReconnect.armed) ensureAutoReconnectProbe()
-                    fail(getString(R.string.player_err_vlc_decode))
+                    // 屏上已经有更具体的提示（上游中断、播放卡住、没播到片尾就结束）时不拿通用文案盖掉它
+                    if (uiError == null) fail(getString(R.string.player_err_vlc_decode))
                 }
                 MediaPlayer.Event.Buffering -> {
                     // VLC4：事件字段改为 getter（event.buffering → getBuffering()）
@@ -1836,6 +1924,9 @@ class RmvbPlayerActivity : ComponentActivity() {
         resetResumeSeekGuard()
         uiPositionMs = 0L
         uiDurationMs = 0L
+        // 上一片没来得及做的快进/暂停不带到新的一片（不能放在 openAndPlay 里清：那里开头有一段
+        // 异步准备，页面刚画出来那一下接住的键会被它抹掉）
+        clearPendingKeys()
         features.resetAbLoop()
         // 2026-10-11 画面镜像换集复位——次序敏感:必须先置 false 再 resetZoom()
         // (resetZoom→applyZoomToSurface 以当时 uiMirrored 写 scaleX;颠倒则留下 -1f 且无后续纠正路径,spec §4.1)
@@ -1995,8 +2086,18 @@ class RmvbPlayerActivity : ComponentActivity() {
      * applyPendingAutoOrientation 意外翻转链）/ coverCaptured（首播 Playing 已置位）/
      * uiResumeBanner（横幅语义留给 Playing 分支，与换集路径同口径）。
      */
+    /** 页面画出来之前、片长未知时按下的键，还没补做的全部作废（切集、重试重建两处调用） */
+    private fun clearPendingKeys() {
+        pendingSeekDeltaMs = null
+        pendingEarlySeekSteps = 0
+        pendingPlayPause = false
+    }
+
     private suspend fun stopRebuildAndPlay() {
         stopHeartbeat()
+        // 重试是一次新的起播：之前没来得及补做的键不带进去（否则会等到之后某次 Playing 才突然生效）
+        clearPendingKeys()
+        lastExplicitStopAt = android.os.SystemClock.elapsedRealtime()
         runCatching { vlcPlayer?.stop() }
         setupAndPlay()
         // 兜底闸：仅 setup 成功且 Playing 未发时补齐 Playing 分支副作用（spec §2.1-3）。
@@ -2239,6 +2340,13 @@ class RmvbPlayerActivity : ComponentActivity() {
      * 代理迟到上报被 proxy===p 闸挡下。 */
     @Volatile
     private var lastUpstreamError: String? = null
+
+    /**
+     * 本页最近一次主动调 vlcPlayer.stop() 的时刻（elapsedRealtime；起播看门狗、重试重建两处）。
+     * stop() 之后 VLC 约 90ms 补发一条 EndReached，状态是 Stopped，属于残留；真播完的
+     * EndReached 读晚一步也是 Stopped（见 EndReached 处的说明）。靠这个时刻把两者分开。
+     */
+    private var lastExplicitStopAt = -100_000L
 
     private var surfaceLayout: VLCVideoLayout? = null
 
@@ -3475,11 +3583,23 @@ class RmvbPlayerActivity : ComponentActivity() {
      */
     private fun userSeekTo(targetMs: Long) {
         val mp = vlcPlayer ?: return
-        val len = mp.length.coerceAtLeast(0L)
+        val len = mp.length
+        // 片长还没读出来（打开后头一两秒）：VLC 这时还没真正起播，直接设时间不生效。原先被夹到 0，
+        // 刚打开就按快进等于没按（2026-12-30 一台 Android 14 的手机实测）。现在先记下偏移量，等
+        // Playing 到了再补做（见 Playing 分支）。已经起播过却没有时长的流（直播类）不记，维持原样不动
+        if (len <= 0L) {
+            if (!everStarted) {
+                pendingSeekDeltaMs = ((pendingSeekDeltaMs ?: 0L) + (targetMs - uiPositionMs)).coerceAtLeast(0L)
+                Log.d("NvPerf", "rmvb seek deferred until playing: delta=$pendingSeekDeltaMs")
+            }
+            return
+        }
         val t = targetMs.coerceIn(0L, len)
         maxTimeSeenMs = t
         maxHoldUntilMs = android.os.SystemClock.elapsedRealtime() + MAX_HOLD_MS
         endHandled = false
+        // 暂停时 VLC 不发 TimeChanged，底栏时间要自己跟上，否则位置变了读数不动（2026-12-30）
+        if (!mp.isPlaying) uiPositionMs = t
         mp.time = t
     }
 
@@ -3698,7 +3818,20 @@ class RmvbPlayerActivity : ComponentActivity() {
     // STREAM_MUSIC（flag=0 不带系统音量面板），再刷自家音量 HUD 显示 2 秒。按下与抬起都消费。
     // 锁屏与其他应用不受影响
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (!NvVolumeKeys.isVolumeKey(keyCode)) return super.onKeyDown(keyCode, event)
+        if (!NvVolumeKeys.isVolumeKey(keyCode)) {
+            // 页面画出来、拿到焦点之前按的播放键（刚点开那一两秒，界面还没人接，按了没反应——
+            // 2026-12-30 一台 Android 14 的手机实测冷启动要一秒半）：先记下，起播后补做。页面起来
+            // 之后这些键由 Compose 侧处理并消费，走不到这里，不会做两遍。长按的重复不算
+            if (!keysReady && (event?.repeatCount ?: 0) == 0) {
+                when (NvKeyShortcuts.actionOfKeyCode(keyCode)) {
+                    PlayerKeyAction.SEEK_FORWARD -> { earlySeek(+1); return true }
+                    PlayerKeyAction.SEEK_BACK -> { earlySeek(-1); return true }
+                    PlayerKeyAction.PLAY_PAUSE -> { pendingPlayPause = !pendingPlayPause; return true }
+                    else -> Unit
+                }
+            }
+            return super.onKeyDown(keyCode, event)
+        }
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (am != null) {
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -3719,6 +3852,12 @@ class RmvbPlayerActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (NvVolumeKeys.isVolumeKey(keyCode)) return true
         return super.onKeyUp(keyCode, event)
+    }
+
+    /** 页面画出来之前按的快进/快退：只记次数，等起播时再按设置里的秒数折算（见 pendingEarlySeekSteps） */
+    private fun earlySeek(direction: Int) {
+        pendingEarlySeekSteps += direction
+        Log.d("NvPerf", "rmvb early key: seek dir=$direction -> steps=$pendingEarlySeekSteps")
     }
 
     /**
@@ -3933,6 +4072,13 @@ class RmvbPlayerActivity : ComponentActivity() {
          */
         const val EXTRA_METERED_CONFIRMED_START = "rmvb.meteredConfirmedStart"
 
+        /**
+         * 主播放页加载窗口里按过的键随路由带过来（2026-12-30）：rmvb 这类文件先进主播放页、
+         * 判断后转给本页，主播放页在那之前记下的快进/快退、播放暂停一并交过来，起播后补做。
+         */
+        private const val EXTRA_PENDING_SEEK = "rmvb.pendingSeek"
+        private const val EXTRA_PENDING_PAUSE = "rmvb.pendingPause"
+
         // E1-1：系统回收重建的实例状态键（对齐 PlayerActivity STATE_* 口径）
         private const val STATE_URL = "novax.rmvb.url"
         private const val STATE_POSITION_MS = "novax.rmvb.position"
@@ -3965,6 +4111,8 @@ class RmvbPlayerActivity : ComponentActivity() {
             queueTitles: List<String> = emptyList(),
             queueIndex: Int = -1,
             meteredConfirmedStart: Boolean = false,
+            pendingSeek: PlayerKeyAction? = null,
+            pendingPause: Boolean = false,
         ) {
             context.startActivity(Intent(context, RmvbPlayerActivity::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
@@ -3976,6 +4124,8 @@ class RmvbPlayerActivity : ComponentActivity() {
                 putStringArrayListExtra(EXTRA_QUEUE_TITLES, ArrayList(queueTitles))
                 putExtra(EXTRA_QUEUE_INDEX, queueIndex)
                 putExtra(EXTRA_METERED_CONFIRMED_START, meteredConfirmedStart)
+                pendingSeek?.let { putExtra(EXTRA_PENDING_SEEK, it.name) }
+                putExtra(EXTRA_PENDING_PAUSE, pendingPause)
             })
         }
     }

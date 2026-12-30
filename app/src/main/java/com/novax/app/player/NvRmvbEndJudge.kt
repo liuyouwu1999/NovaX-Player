@@ -53,4 +53,26 @@ internal object NvRmvbEndJudge {
         val playedToTail = durationMs > 0L && maxTimeSeenMs >= durationMs - tailToleranceMs(durationMs)
         return state == STATE_ENDED && playedToTail
     }
+
+    /**
+     * 没到片尾就结束：状态是 Ended、时长已知、播过东西，却不算真播完——网络流中途断开，
+     * 或者文件本身不完整。时长未知的流分不清是播完还是断流，不判。
+     */
+    fun isEndedEarly(state: Int, durationMs: Long, maxTimeSeenMs: Long, nearEnd: Boolean): Boolean =
+        !nearEnd && state == STATE_ENDED && durationMs > 0L && maxTimeSeenMs > 0L
+
+    /** 本页自己调过 stop() 之后多久内的 EndReached 算残留（实测 +90ms 到，留足主线程排队的余量） */
+    const val OWN_STOP_RESIDUE_MS = 1_500L
+
+    /**
+     * 这条 EndReached 算不算「已结束」（2026-12-30）。状态是 Ended 当然算。是 Stopped 时分两种：
+     * 本页刚调过 stop()（[sinceOwnStopMs] 不超过 [residueWindowMs]）就是 stop() 的残留，不算；
+     * 没调过 stop() 却读到 Stopped，是事件处理晚了一步、状态已经翻过去的真播完，算。
+     * 后一种在模拟器上实测到（重试之后那次播完），只认 Ended 会把它当残留丢掉。
+     */
+    fun isEndedReading(
+        state: Int,
+        sinceOwnStopMs: Long,
+        residueWindowMs: Long = OWN_STOP_RESIDUE_MS,
+    ): Boolean = state == STATE_ENDED || (state == STATE_STOPPED && sinceOwnStopMs > residueWindowMs)
 }

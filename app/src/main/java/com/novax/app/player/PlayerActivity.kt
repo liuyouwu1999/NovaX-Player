@@ -18,10 +18,12 @@ import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -31,7 +33,16 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -134,6 +145,11 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
     private var novaxError by mutableStateOf<String?>(null)
     private var novaxCandidates by mutableStateOf<List<SubtitleCandidate>>(emptyList())
     private var novaxNeedsChoice by mutableStateOf(false)
+    // 加载窗口（黑底转圈、播放页还没出来）里按的键（2026-12-30）：播放页出来之前按键处理
+    // 还没挂上，按了没反应。这里先记下快进/快退和播放暂停各一步，播放器就绪后由 PlayerScreen
+    // 补做。只记最后一次，长按的重复不算：加载也就一两秒，按多少下都算一步，结果有界。
+    private var pendingLoadSeek by mutableStateOf<PlayerKeyAction?>(null)
+    private var pendingLoadPlayPause by mutableStateOf(false)
     /** 2026-09-27 切集自动定向：每次 switchQueueVideo 递增，PlayerScreen 据此置 pending
      *（自适应重建/同片重试不递增，不会误触发重定向） */
     private var orientationSeq by mutableStateOf(0)
@@ -479,6 +495,41 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
+    /**
+     * 加载窗口（2026-12-30）：黑底转圈，同时接住播放键。播放页还没出来，按键处理没处挂，
+     * 按了没反应；这里把快进/快退/播放暂停交给宿主记下（[onKeys] 的两个参数是当前待补做
+     * 的两步），播放器就绪后由 PlayerScreen 补做。倍速/画面比例/Esc 不记（Esc 等于返回键，
+     * 系统本来就会处理）。
+     */
+    @Composable
+    private fun LoadingWithKeys(onKeys: (PlayerKeyAction?, Boolean) -> Unit) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .focusRequester(focus)
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val action = NvKeyShortcuts.actionOf(e.key, e.isCtrlPressed, e.isMetaPressed, e.isAltPressed)
+                        ?: return@onPreviewKeyEvent false
+                    if (!NvKeyShortcuts.isLoadBufferable(action)) return@onPreviewKeyEvent false
+                    if (e.nativeKeyEvent.repeatCount > 0 && !NvKeyShortcuts.acceptsRepeat(action)) {
+                        return@onPreviewKeyEvent true
+                    }
+                    when (action) {
+                        // 按两下抵消（兜底页同口径）
+                        PlayerKeyAction.PLAY_PAUSE -> onKeys(pendingLoadSeek, !pendingLoadPlayPause)
+                        else -> onKeys(action, pendingLoadPlayPause)
+                    }
+                    true
+                }
+                .focusable(),
+            contentAlignment = Alignment.Center,
+        ) { NvLoader() }
+    }
+
     /** 全屏沉浸：内容延伸到系统栏 + 隐藏状态栏/导航栏（滑出 transient，交互/回焦后自动重新隐藏） */
     private fun hideSystemBars() {
         // 2026-09-16 UI 审计 P2：刘海/挖孔机型内容延伸到短边，必须声明 shortEdges，
@@ -543,10 +594,10 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                         modifier = Modifier.padding(horizontal = 40.dp),
                     )
                 }
-                novaxLoading || activeEngine == null || !controllerReady || params == null -> Box(
-                    Modifier.fillMaxSize().background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) { NvLoader() }
+                novaxLoading || activeEngine == null || !controllerReady || params == null -> LoadingWithKeys { seek, playPause ->
+                    pendingLoadSeek = seek
+                    pendingLoadPlayPause = playPause
+                }
                 else -> {
                     // 2026-09-19：记忆 handle 使 engine 身份在重组间稳定（PlaybackEngineHandle 无结构
                     // equals）——PlayerScreen 内 remember/倍速状态的重置键依赖该稳定性
@@ -589,6 +640,12 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                         } else null,
                         onBack = { requestExit() },
                         onRetry = { restartPlayback() },
+                        pendingLoadSeek = pendingLoadSeek,
+                        pendingLoadPlayPause = pendingLoadPlayPause,
+                        onPendingLoadKeysConsumed = {
+                            pendingLoadSeek = null
+                            pendingLoadPlayPause = false
+                        },
                         // 2026-09-18 双内核：容器解析失败 → 一键转 libVLC 软解内核兜底。
                         // 2026-09-19 追加软解路由记忆写入（用户需求：不能每次打开都重新无声判定）：
                         // reason 按文件记（novax_softroute_<url>，下次打开直连软解）。
@@ -1353,6 +1410,8 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                 // 2026-10-10：startPlayback 只被已过闸门的起播调用（onCreate 收口/确认框
                 // 继续/已确认重试），移交即同一次已确认起播，兜底页不再二次弹确认
                 meteredConfirmedStart = true,
+                pendingSeek = pendingLoadSeek,
+                pendingPause = pendingLoadPlayPause,
             )
             finish()
             return
@@ -1398,6 +1457,8 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                 queueIndex = playlistIndex,
                 // 2026-10-10：软解记忆直路由同属已过闸门的本次起播，兜底页不再二次弹确认
                 meteredConfirmedStart = true,
+                pendingSeek = pendingLoadSeek,
+                pendingPause = pendingLoadPlayPause,
             )
             finish()
             return

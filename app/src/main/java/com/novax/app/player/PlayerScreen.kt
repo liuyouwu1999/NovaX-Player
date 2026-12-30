@@ -319,6 +319,11 @@ fun PlayerScreen(
     /** 实体音量键事件计数（2026-12-24，参照平板端）：宿主 Activity 拦键调完音量后自增，这里刷
      *  自家音量条并显示 2 秒；null = 无宿主事件（既有调用方零变化） */
     volumeKeyTick: kotlinx.coroutines.flow.StateFlow<Int>? = null,
+    /** 加载窗口里按过的键（2026-12-30）：宿主在播放页还没出来的一两秒里记下的快进/快退与
+     *  播放暂停各一步，这里等播放器就绪后补做一次，再调 [onPendingLoadKeysConsumed] 清掉 */
+    pendingLoadSeek: PlayerKeyAction? = null,
+    pendingLoadPlayPause: Boolean = false,
+    onPendingLoadKeysConsumed: () -> Unit = {},
 ) {
     val player = engine.player
     val context = LocalContext.current
@@ -1783,6 +1788,37 @@ fun PlayerScreen(
         if (!locked) controlsVisible = true
         controlsTick++
         return true
+    }
+    // 加载窗口里按过的键在这里补做（2026-12-30）：等播放器就绪（和手按键落地时是同一个
+    // 时机），最多等 5 秒，等不到（一直缓冲/出错）就丢弃。做的时候同样唤起控制层
+    LaunchedEffect(pendingLoadSeek, pendingLoadPlayPause) {
+        if (pendingLoadSeek == null && !pendingLoadPlayPause) return@LaunchedEffect
+        val seek = pendingLoadSeek
+        // 这几秒里引擎可能重建（出错后重试等）：每次都看当前活跃的那个，别盯着组合时的旧引用
+        val liveState: () -> Int? = {
+            runCatching {
+                (if (engine.isReleased) PlaybackService.activeEngine else null)?.player ?: player
+            }.getOrNull()?.let { runCatching { it.playbackState }.getOrNull() }
+        }
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+        while (liveState() != Player.STATE_READY && android.os.SystemClock.elapsedRealtime() < deadline) {
+            delay(100)
+        }
+        if (liveState() == Player.STATE_READY) {
+            val skipMs = (playerPrefs?.get(KEY_DOUBLE_TAP_SEC) ?: DEFAULT_DOUBLE_TAP_SEC) * 1000L
+            when (seek) {
+                PlayerKeyAction.SEEK_BACK -> seekViaEngine(-skipMs, false)
+                PlayerKeyAction.SEEK_FORWARD -> seekViaEngine(skipMs, false)
+                else -> Unit
+            }
+            if (pendingLoadPlayPause) togglePlayViaEngine(onReplayFromEnd)
+            if (!locked) controlsVisible = true
+            controlsTick++
+            Log.d("NvPerf", "keys pressed while loading applied: seek=$seek playPause=$pendingLoadPlayPause")
+        } else {
+            Log.w("NvPerf", "keys pressed while loading dropped: player not ready in 5s")
+        }
+        onPendingLoadKeysConsumed()
     }
 
     Box(

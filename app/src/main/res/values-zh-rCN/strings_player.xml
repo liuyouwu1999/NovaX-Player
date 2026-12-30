@@ -295,4 +295,5 @@
     <!-- 2026-11-02 机构整改 spec §6.2-2：setup 失败上屏白名单文案（e.message 不再直出） -->
     <string name="player_rmvb_err_setup_content">无法打开该内容地址</string>
     <string name="player_rmvb_err_setup_generic">无法准备播放</string>
+    <string name="player_rmvb_err_ended_early">播放中断：数据没到片尾就结束了</string>
 </resources>

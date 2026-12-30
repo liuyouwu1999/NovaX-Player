@@ -1,6 +1,7 @@
 package com.novax.app.player
 
 import androidx.compose.ui.input.key.Key
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -55,5 +56,29 @@ class NvKeyShortcutsTest {
             if (action == PlayerKeyAction.ESCAPE) assertTrue("Esc 锁定时应仍可退出", allowed)
             else assertFalse("锁定时应吞掉 $action", allowed)
         }
+    }
+
+    @Test
+    fun `加载窗口只记快进快退和播放暂停`() {
+        // 播放页还没出来时按的键，先记下等播放器就绪再补做；其余的不记
+        assertTrue(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.SEEK_FORWARD))
+        assertTrue(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.SEEK_BACK))
+        assertTrue(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.PLAY_PAUSE))
+        assertFalse(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.SPEED_UP))
+        assertFalse(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.SPEED_RESET))
+        assertFalse(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.CYCLE_ASPECT))
+        assertFalse(NvKeyShortcuts.isLoadBufferable(PlayerKeyAction.ESCAPE))
+    }
+
+    @Test
+    fun `页面没画出来时 Activity 层先接住的键`() {
+        // 那里拿到的是 Android 键码；只认左右方向键和空格/回车
+        assertEquals(PlayerKeyAction.SEEK_BACK, NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(PlayerKeyAction.SEEK_FORWARD, NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertEquals(PlayerKeyAction.PLAY_PAUSE, NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_SPACE))
+        assertEquals(PlayerKeyAction.PLAY_PAUSE, NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_ENTER))
+        assertEquals(PlayerKeyAction.PLAY_PAUSE, NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_NUMPAD_ENTER))
+        assertNull(NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_BACK))
+        assertNull(NvKeyShortcuts.actionOfKeyCode(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
     }
 }

@@ -297,4 +297,6 @@
     <!-- 2026-11-02 机构整改 spec §6.2-2：setup 失败上屏白名单文案（e.message 不再直出） -->
     <string name="player_rmvb_err_setup_content">Couldn\'t open this content address</string>
     <string name="player_rmvb_err_setup_generic">Couldn\'t prepare playback</string>
+    <!-- 2026-12-30：没到片尾就结束（网络流中途断开/文件不完整），错误层带「重试」 -->
+    <string name="player_rmvb_err_ended_early">Playback stopped: the data ended before the end of the file</string>
 </resources>
