@@ -671,7 +671,12 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                             autoReconnectNetError = isNet
                             autoReconnect.onFatalError(isNet)
                         },
-                        onAutoReconnectStarted = { autoReconnect.onPlaybackStarted() },
+                        onAutoReconnectStarted = {
+                            // 真的播起来了：预算归零、退出等待态，并清掉「当前是网络类错误」标记
+                            // （否则过了很久再来一次网络 onAvailable 还会对照着旧错误触发重试）
+                            autoReconnectNetError = false
+                            autoReconnect.onPlaybackStarted()
+                        },
                         onAutoReconnectManual = { autoReconnect.onManualRetry() },
                         autoReconnectBudgetLeft = autoReconnect.attempts < 3,
                         // 远程目标 = http(s) 或 novax://（SMB/WebDAV/SFTP/Jellyfin 源）；本地路径不是
