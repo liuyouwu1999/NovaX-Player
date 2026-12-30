@@ -48,8 +48,9 @@ Media sources:
 File management:
 
 - Rename, delete and move files and create folders on SMB, SFTP, WebDAV and local sources. You can multi-select for batch operations. Jellyfin sources are read-only
+- There's a Multi-select button in the top bar. Nothing is pre-selected when you enter; pick what you want
 - Your account needs write permission. Anything with the same name is rejected, so no existing file gets overwritten. Deleting a folder asks for confirmation first
-- Search, sort and filter by type. Images, GIFs, text files, PDFs and subtitle files open in the built-in viewers
+- Search, sort and filter by type. Images, GIFs, text files, PDFs and subtitle files open in the built-in viewers. SMI and SAMI subtitles open as text too
 
 Favorites:
 
@@ -62,8 +63,10 @@ Playback:
 - Dual engine: ExoPlayer (Media3) as the main player, with libVLC taking over automatically for RM, RMVB, AVI, WMV, ASF and similar formats
 - FFmpeg audio decoding: AC3, E-AC3 (JOC), DTS (DTS-HD) and TrueHD fall back to software decoding when silent, and the choice is remembered
 - Subtitles: embedded tracks and external files in the same folder (SRT, ASS, SSA, VTT) are matched automatically, and you can switch subtitle and audio tracks on the fly. SUB/IDX image subtitles only work when playback goes through libVLC
-- Three control styles, Classic, Minimal and Long-form video, under Settings → Player
+- Three control styles, Classic, Minimal and Long-form video, under Settings → Player. The Minimal style has a "Minimal seek bar at the bottom" switch (shown when Minimal is selected) that swaps the seek bar and the button bar
 - Resume positions, playback speed, audio/subtitle offset, aspect ratio, A-B loop, sleep timer, stall recovery, auto-reconnect
+- RM, RMVB, AVI and other formats played through libVLC start the next episode automatically when one ends (can be turned off with Auto-play next episode). If a file is incomplete or the network drops mid-way, you get a message and Retry resumes from where it stopped
+- Retry after a playback error continues from the position where it failed. Switching to a metered network (cellular, hotspot) pauses playback once per video
 - Quality switching on Jellyfin sources
 
 Casting:
@@ -82,6 +85,7 @@ Extras:
 - Light and dark themes. Follow the system or pick one
 - UI in 简体中文, 繁體中文, English, 한국어 and 日本語. Follows the system language, or switch manually under Settings → Appearance → Language
 - In-app update check (Settings → About): in-app download (SHA-256 verified), ignore a version, or download in the browser
+- Settings → About can export a diagnostic log to attach when reporting a problem. It contains the app version, device model and OS version, settings, a few counts and crash records. No server addresses, file paths or accounts
 
 No analytics, ads or tracking SDKs are bundled. Your library, playback history and source settings never leave the device.
 
@@ -96,6 +100,19 @@ Playback follows the interaction conventions of mainstream video apps. If you ha
 - Horizontal swipe to seek, as a percentage of the video length (10% per screen by default), so it does not jump around on long videos
 - Single tap toggles the control overlay. The lock button guards against accidental touches: tap once for a half lock (gestures still work), tap again to lock everything, and double-tap the lock icon to unlock
 - Plus A-B looping, a sleep timer, and fine-tuned audio/subtitle offsets
+
+With a keyboard attached (tablet, computer keyboard, remote with a keyboard):
+
+| Key | Action |
+|---|---|
+| Space, Enter | Play / pause; after the video ends, press once to replay from the start |
+| ←, → | Rewind / advance by the double-tap seconds |
+| `[`, `]` | Speed down / up by 0.1 |
+| `\` | Back to 1x |
+| F | Cycle aspect ratio |
+| Esc | Close the panel or menu first; exit the player if neither is open |
+
+With the player fully locked, every key except Esc is ignored. The hardware volume keys show the player's own volume bar instead of the system panel.
 
 ## Screenshots
 
