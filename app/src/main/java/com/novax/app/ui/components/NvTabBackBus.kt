@@ -1,5 +1,8 @@
 package com.novax.app.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
@@ -23,6 +26,14 @@ object NvTabBackBus {
     /** 各 Tab 的「下钻中」快照（组合期经 SideEffect 回写；App 级 handler 同步读） */
     @Volatile var filesDrilled: Boolean = false
     @Volatile var libraryDrilled: Boolean = false
+
+    /**
+     * 文件页是否处于多选态（2026-12-30，组合期经 SideEffect 回写）。
+     * 为 true 时主导航底栏收起：底部只剩多选底栏那条悬浮玻璃胶囊，不再两条叠在一起
+     * （用户反馈实色平条压在导航胶囊上观感违和）。用 Compose 状态而非 @Volatile，
+     * 让 MainActivity 的 bottomBar 能跟着重组。
+     */
+    var filesSelectionMode by mutableStateOf(false)
 
     const val ROUTE_FILES = "files"
     const val ROUTE_LIBRARY = "library"

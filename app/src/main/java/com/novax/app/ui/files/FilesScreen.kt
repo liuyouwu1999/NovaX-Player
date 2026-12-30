@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -251,6 +252,10 @@ fun FilesScreen(
     }
     androidx.compose.runtime.SideEffect {
         com.novax.app.ui.components.NvTabBackBus.filesDrilled = wizard.open || browser != null
+        com.novax.app.ui.components.NvTabBackBus.filesSelectionMode = browser?.selectionMode == true
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { com.novax.app.ui.components.NvTabBackBus.filesSelectionMode = false }
     }
 
     // 顶层路由：向导 / 浏览器 / 源列表（向导优先，见 BUG-C-R6-06）

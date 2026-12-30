@@ -448,7 +448,10 @@ fun NovaXApp() {
         Scaffold(
             containerColor = NvColors.Background,
             bottomBar = {
-                if (currentRoute in tabRoutes) {
+                // 文件页多选态：主导航底栏收起，底部改由多选底栏的悬浮胶囊顶替（2026-12-30）
+                if (currentRoute in tabRoutes &&
+                    !(currentRoute == "files" && com.novax.app.ui.components.NvTabBackBus.filesSelectionMode)
+                ) {
                     NvBottomBar(
                         tabs = bottomTabs,
                         currentRoute = currentRoute,

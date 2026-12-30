@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,6 +60,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.novax.app.ui.glass.NV_BOTTOM_BAR_FLOAT_GAP
+import com.novax.app.ui.glass.NV_BOTTOM_BAR_SIDE_MARGIN
+import com.novax.app.ui.glass.NvGlassBar
 import com.novax.app.ui.theme.NvColors
 
 // ============================================================
@@ -340,21 +345,31 @@ data class NvSelectionAction(
 )
 
 /**
- * 多选底栏（C5 §5.4 NvSelectionBar，最小高 64dp，Surface 底 + 上缘 1dp Divider）。
+ * 多选底栏（C5 §5.4 NvSelectionBar）。
+ * 外观对齐主导航底栏（[com.novax.app.ui.components.NvBottomBar]）：悬浮玻璃胶囊、左右 16dp 留边、
+ * 28dp 全圆角、离手势区 12dp。多选期间主导航底栏收起（见 FilesScreen / MainActivity），底部只剩这一条，
+ * 不再出现「实色平条压着导航胶囊」的两层叠放（2026-12-30 用户反馈观感违和）。
  */
 @Composable
 fun NvSelectionBar(
     actions: List<NvSelectionAction>,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth()) {
-        androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = NvColors.Divider)
+    NvGlassBar(
+        modifier
+            .fillMaxWidth()
+            // 与 NvBottomBar 同款几何：inset 先消费（胶囊悬于手势区上方），再留边与悬浮间隙
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = NV_BOTTOM_BAR_SIDE_MARGIN)
+            .padding(bottom = NV_BOTTOM_BAR_FLOAT_GAP),
+        shape = RoundedCornerShape(28.dp),
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 // 最小 64dp：标签折成两行、系统字号放到最大时内容更高，栏跟着长高，不裁字
                 .heightIn(min = 64.dp)
-                .background(NvColors.Surface),
+                .padding(vertical = NvSpacing.XS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             actions.forEach { action ->
