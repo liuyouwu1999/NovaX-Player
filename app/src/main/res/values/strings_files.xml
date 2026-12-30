@@ -91,9 +91,10 @@
     <string name="files_no_playable_video">No playable videos or audio files in the selection</string>
     <string name="files_add_favorite">Add to favorites</string>
     <string name="files_remove_favorite">Remove from favorites</string>
-    <string name="files_exclude_from_library">Exclude from media library</string>
+    <!-- 底栏一格只有五六十 dp：长标签放不下（2026-12-30）。这里写短的，完整说法在确认弹窗标题里 -->
+    <string name="files_exclude_from_library">Exclude</string>
     <string name="files_exclude_pick_dirs_first">Select the folders to exclude first</string>
-    <string name="files_open_with">Open with another app</string>
+    <string name="files_open_with">Open with</string>
     <string name="files_open_with_single_only">Only a single local non-video file is supported</string>
     <string name="files_deselect_all">Deselect all</string>
 

@@ -90,7 +90,7 @@
     <string name="files_no_playable_video">選択項目に再生できる動画や音声がありません</string>
     <string name="files_add_favorite">お気に入りに追加</string>
     <string name="files_remove_favorite">お気に入りから削除</string>
-    <string name="files_exclude_from_library">ライブラリから除外</string>
+    <string name="files_exclude_from_library">除外</string>
     <string name="files_exclude_pick_dirs_first">除外するフォルダーを先に選択してください</string>
     <string name="files_open_with">別のアプリで開く</string>
     <string name="files_open_with_single_only">ローカルの単一の非動画ファイルのみ対応しています</string>

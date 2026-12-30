@@ -55,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.novax.app.ui.theme.NvColors
@@ -339,7 +340,7 @@ data class NvSelectionAction(
 )
 
 /**
- * 多选底栏（C5 §5.4 NvSelectionBar，高 64dp，Surface 底 + 上缘 1dp Divider）。
+ * 多选底栏（C5 §5.4 NvSelectionBar，最小高 64dp，Surface 底 + 上缘 1dp Divider）。
  */
 @Composable
 fun NvSelectionBar(
@@ -351,7 +352,8 @@ fun NvSelectionBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                // 最小 64dp：标签折成两行、系统字号放到最大时内容更高，栏跟着长高，不裁字
+                .heightIn(min = 64.dp)
                 .background(NvColors.Surface),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -376,10 +378,17 @@ private fun RowScope.SelectionActionCell(action: NvSelectionAction, modifier: Mo
         Spacer(Modifier.height(NvSpacing.XS))
         Text(
             action.label,
+            // 2026-12-30：底栏最多七个动作平分一行，手机上一格只有五六十 dp，英文标签一行放不下，
+            // 被截成「Add to fav…」（中文四五个字，一直没暴露）。改为允许两行、按词换行：
+            // 图标 22 + 间隔 4 + 两行 LabelSmall 28 = 54dp，64dp 的栏高放得下。
+            // 不另加左右内边距：中文五个字在 440dpi 手机上正好一行放得下，加了就会白折一行
+            // （2026-12-30 真机截图看到「排除出媒体库」折成两行）。单词本身比格子还宽
+            // （大字号）时仍出省略号
             style = NvTypography.LabelSmall,
             color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,   // 2026-10-22 i18n：长标签截断出省略号
+            maxLines = 2,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
