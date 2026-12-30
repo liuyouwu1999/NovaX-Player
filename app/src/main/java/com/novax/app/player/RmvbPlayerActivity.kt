@@ -337,6 +337,32 @@ class RmvbPlayerActivity : ComponentActivity() {
     private var meteredAutoPausedForItem: Boolean = false
     private var uiPositionMs by mutableLongStateOf(0L)
     private var uiDurationMs by mutableLongStateOf(0L)
+
+    /**
+     * 本片播到过的最远位置（TimeChanged 单调取 max；每次装载新 media 归零，用户跳转时直接记成
+     * 落点，见 [userSeekTo]）。真播完时 VLC 的 time/length 已读成 0/0，判断「播到片尾没有」
+     * 只能靠它（[NvRmvbEndJudge]，2026-12-29）。
+     * 不直接用 [uiPositionMs]：片尾若补发一条位置为 0 的 TimeChanged，它会被清掉。
+     * 也不复用假终守卫的 [resumeSeekMaxTimeMs]：那个只在守卫武装期间更新（装载、切集、守卫
+     * 命中时归零，手动跳转会解除武装），不整片有效。
+     */
+    private var maxTimeSeenMs = 0L
+
+    /**
+     * 这个时刻之前，TimeChanged 不抬高 [maxTimeSeenMs]。跳转前已发出的位置事件可能晚到几毫秒
+     * （2026-12-30 模拟器实测：快进后 +3ms 到了一条跳转前的位置），往回跳时会把已经退回去的
+     * 最远位置又抬回去；换片瞬间是同一个机制。新位置的正常事件最快约 270ms 一条、换片后
+     * 约 425ms 才来第一条，600ms 的窗不丢有效样本。
+     */
+    private var maxHoldUntilMs = 0L
+
+    /**
+     * 本次装载的 media 已按「真播完」处理过一次（[NvRmvbEndJudge]，2026-12-30）。播完链里的切集
+     * 是异步的（先读「自动连播」开关），同一条片子的重复 EndReached 若落在新片装上之前，会被
+     * 再判一次真播完、再切一集。stop() 的残留有过补发两条的记录（+14ms、+30s）。
+     * 装新片、重新起播（从 Ended 重启必发 Playing）、用户跳转时解除。
+     */
+    private var endHandled = false
     private var uiSeekPreviewMs by mutableLongStateOf(Long.MIN_VALUE)   // MIN_VALUE = 无预览
     private var uiControlsVisible by mutableStateOf(true)
     // 2026-09-19 锁定重做（与主播放器一致）：按一下锁定按钮 = 完全锁定（钉死当前朝向），
@@ -1041,6 +1067,9 @@ class RmvbPlayerActivity : ComponentActivity() {
             resetResumeSeekGuard()
             everStarted = false
             applyStartResume = resume
+            maxTimeSeenMs = 0L   // 换了一片，最远位置从头记（NvRmvbEndJudge）
+            maxHoldUntilMs = android.os.SystemClock.elapsedRealtime() + MAX_HOLD_MS
+            endHandled = false
             vlcPlayer?.media = media
             // BUG-C-R4-09：播放器已持有 media，立即释放本次引用（原先靠 finalizer 兜底）
             media.release()
@@ -1411,6 +1440,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                     // §2 收口:任何成功起播(从 Ended 重启必发 Playing——:1404 反例仅限
                     // 「播放中换 media」)清写库门标记
                     fakeTailReplayPending = false
+                    endHandled = false   // 播完后再按播放从头重播：重播完还要能再判一次播完
                     uiBuffering = false
                     uiError = null
                     everStarted = true
@@ -1466,29 +1496,52 @@ class RmvbPlayerActivity : ComponentActivity() {
                 MediaPlayer.Event.EndReached -> {
                     uiPlaying = false
                     // 2026-09-21 模拟器事件级取证：VLC4 eap 的 stop() 会补发 EndReached
-                    //（+14ms 一次、+30s 一次，time=0/len=0），曾被当成「播完」误触自动连播。
-                    // 真播完必然 time≈length 且 length 已知；len<=0（无媒体/未知长）一律按
-                    // stop 残留忽略——RMVB 源长度恒已知，不受影响。
+                    //（time=0/len=0），曾被当成「播完」误触自动连播，于是只认 time≈length。
+                    // 2026-12-29 实测（模拟器 + 真机）：真播完到这里 time/length 也是 0/0，
+                    // 原近尾门把真播完一并丢掉，兜底页播完从不自动连播。改按播放器状态 +
+                    // 本片最远位置裁决，详见 [NvRmvbEndJudge]。
                     val len = runCatching { vlcPlayer?.length }.getOrNull() ?: 0L
                     val time = runCatching { vlcPlayer?.time }.getOrNull() ?: 0L
-                    val nearEnd = len > 0L && time >= len - 1_500L
-                    Log.d("NvPerf", "rmvb EndReached nearEnd=$nearEnd time=$time len=$len")
-                    if (!nearEnd) {
+                    val state = runCatching { vlcPlayer?.playerState }.getOrNull() ?: -1
+                    val nearEnd = NvRmvbEndJudge.isRealEnd(
+                        state = state,
+                        directLenMs = len,
+                        directTimeMs = time,
+                        durationMs = uiDurationMs,
+                        maxTimeSeenMs = maxTimeSeenMs,
+                    )
+                    // 错误层在屏幕上、或正在重试/切集时，EndReached 一律不理：这时多半是上游断开
+                    // 造成的提前 EOF，状态同样是 Ended，卡住的位置若落在片尾容差里，会被当成真播完，
+                    // 在错误层背后直接切下一集（2026-12-30 真机实测：片尾拉流卡住、错误层弹出几秒
+                    // 后上游断开）。这件事修以前读成 0/0 被近尾门丢掉，不会切，这里补回同样的结果。
+                    val switching = switchJob?.isActive == true
+                    Log.d(
+                        "NvPerf",
+                        "rmvb EndReached nearEnd=$nearEnd state=$state time=$time len=$len " +
+                            "maxTime=$maxTimeSeenMs dur=$uiDurationMs handled=$endHandled " +
+                            "switching=$switching err=${uiError != null}",
+                    )
+                    if (!nearEnd || endHandled || switching || uiError != null) {
                         return@runOnUiThread
                     }
+                    endHandled = true
                     // 2026-10-12 假终守卫（spec §4.2c）：三段式判别（静态复核/强形态/弱形态）。
                     // 命中=本会话从未播出画面，执行播完链会把没看过的内容标看完并跳走——
                     // 恢复为从头重播当前文件，与 retryFromError 同形（含计量闸门，§3.5）
+                    // 真播完时实时 length 读成 0，静态复核（距目标 ≤10s 放行）改用 LengthChanged
+                    // 记下的时长（同一坐标系）；不然续播点离结尾两三秒、这点尾巴能正常播完的片子
+                    // 会落进弱形态被判成假终，从头重播（2026-12-30）
+                    val lenForGuard = if (len > 0L) len else uiDurationMs
                     val fakeTailHit = (BuildConfig.DEBUG && debugForceFakeTail) ||
                         (resumeSeekArmed && isRmvbFakeTailEnd(
                             advancedBeyondTarget = resumeAdvancedBeyondTarget,
                             wallSinceSeekMs = android.os.SystemClock.elapsedRealtime() - resumeSeekAtMs,
                             maxTimeSeenMs = resumeSeekMaxTimeMs,
                             seekTargetMs = resumeSeekTargetMs,
-                            lenAtEndMs = len,
+                            lenAtEndMs = lenForGuard,
                         ))
                     if (fakeTailHit) {
-                        Log.w("NvPerf", "rmvb FAKE tail end: target=$resumeSeekTargetMs maxSeen=$resumeSeekMaxTimeMs len=$len forced=${BuildConfig.DEBUG && debugForceFakeTail} -> replay from 0")
+                        Log.w("NvPerf", "rmvb FAKE tail end: target=$resumeSeekTargetMs maxSeen=$resumeSeekMaxTimeMs len=$lenForGuard forced=${BuildConfig.DEBUG && debugForceFakeTail} -> replay from 0")
                         resetResumeSeekGuard()
                         // §2(P1-2):假终已证实→重播起播前停心跳+立写库门——心跳与
                         // flushHistory 不得把从未播出的 ≈len 写进 watch_history
@@ -1556,6 +1609,13 @@ class RmvbPlayerActivity : ComponentActivity() {
                 }
                 MediaPlayer.Event.TimeChanged -> {
                     uiPositionMs = event.getTimeChanged()
+                    // 真播完裁决的输入（NvRmvbEndJudge）：单调取 max；跳转/换片刚发生的短窗内不抬
+                    // （见 [maxHoldUntilMs]）
+                    if (event.getTimeChanged() > maxTimeSeenMs &&
+                        android.os.SystemClock.elapsedRealtime() >= maxHoldUntilMs
+                    ) {
+                        maxTimeSeenMs = event.getTimeChanged()
+                    }
                     // 2026-10-12 假终守卫推进跟踪（spec §4.2c）：单调取 max + 越标置位，
                     // 供 EndReached 三段式判别的强/弱形态输入
                     if (resumeSeekArmed) {
@@ -2415,7 +2475,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                             if (mp != null) {
                                 lastManualSeekAt = android.os.SystemClock.elapsedRealtime()
                                 resumeSeekArmed = false
-                                mp.time = uiSeekPreviewMs.coerceAtMost(mp.length.coerceAtLeast(0L))
+                                userSeekTo(uiSeekPreviewMs)
                             }
                         }
                         uiSeekPreviewMs = Long.MIN_VALUE
@@ -2514,7 +2574,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                                     // 同用 coerceAtLeast(0) 口径；时长未知时步进落在 0（不崩）
                                     lastManualSeekAt = android.os.SystemClock.elapsedRealtime()
                                     resumeSeekArmed = false
-                                    mp.time = (mp.time + delta).coerceIn(0L, mp.length.coerceAtLeast(0L))
+                                    userSeekTo(mp.time + delta)
                                 }
                             },
                         )
@@ -2769,7 +2829,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                 onSeek = { target ->
                     lastManualSeekAt = android.os.SystemClock.elapsedRealtime()
                     resumeSeekArmed = false
-                    vlcPlayer?.let { it.time = target.coerceIn(0L, it.length.coerceAtLeast(0L)) }
+                    userSeekTo(target)
                 },
                 // R5（rev5 §5.1 契约扩展三字段，主侧 PlayerScreen 同款）：⋯菜单打开态 + ⋯块切换
                 // 回调 + 投屏行门控——RMVB 无投屏恒 false（quickMenuRows 键集剔除 + hasCast
@@ -3343,7 +3403,7 @@ class RmvbPlayerActivity : ComponentActivity() {
                     onSeek = { target ->
                         lastManualSeekAt = android.os.SystemClock.elapsedRealtime()
                         resumeSeekArmed = false
-                        vlcPlayer?.let { it.time = target.coerceIn(0L, it.length.coerceAtLeast(0L)) }
+                        userSeekTo(target)
                     },
                 )
                 // 2026-09-18：底栏按钮行与主播放器共用同一中心对称组件（锁定 | 上集·快退·暂停·快进·下集 | 倍速）
@@ -3402,8 +3462,25 @@ class RmvbPlayerActivity : ComponentActivity() {
         val mp = vlcPlayer ?: return
         lastManualSeekAt = android.os.SystemClock.elapsedRealtime()
         resumeSeekArmed = false
-        mp.time = (mp.time + deltaMs).coerceIn(0L, mp.length.coerceAtLeast(0L))
+        userSeekTo(mp.time + deltaMs)
         keepControls()
+    }
+
+    /**
+     * 用户主动跳转的统一落点（进度条拖动、手势、面板、快进快退、键盘五处）。目标夹到 [0, length]，
+     * 写入前把 [maxTimeSeenMs] 直接记成落点：快进越过结尾时 VLC 直接发 EndReached、不再报位置，
+     * 不记的话真播完裁决（[NvRmvbEndJudge]）判不出来，停在最后一帧（2026-12-29）；往回跳时
+     * 跟着退回去，之后要重新播到片尾才算播完。同时解除「已按播完处理」标记：播完后拖回去
+     * 重看，看完还得再切一次。
+     */
+    private fun userSeekTo(targetMs: Long) {
+        val mp = vlcPlayer ?: return
+        val len = mp.length.coerceAtLeast(0L)
+        val t = targetMs.coerceIn(0L, len)
+        maxTimeSeenMs = t
+        maxHoldUntilMs = android.os.SystemClock.elapsedRealtime() + MAX_HOLD_MS
+        endHandled = false
+        mp.time = t
     }
 
     // 画面比例循环（libVLC ScaleType；RMVB 老片 4:3 常见）。
@@ -3811,6 +3888,13 @@ class RmvbPlayerActivity : ComponentActivity() {
          * CPU 拖死（负载 19 系统级卡死）——宁可惜杀慢源，不可拖死手机。
          */
         private const val START_WATCHDOG_MS = 15_000L
+
+        /**
+         * 跳转/换片后不拿 TimeChanged 抬高最远位置的窗口（见 [maxHoldUntilMs]）。必须小于
+         * 「片尾容差下限 ÷ 最高倍速」（现值 5s ÷ 5x = 1s）：落点离片尾比容差还远的片子，在这个
+         * 窗内播不到结尾，真播完不会因为窗内不收水位而漏判。改容差或倍速上限时一并核对。
+         */
+        private const val MAX_HOLD_MS = 600L
 
         /** 同值 seek 若被内核去重（探针实测无 flush 效果时改 30 强制真实 seek） */
         private const val RATE_FLUSH_SEEK_NUDGE_MS = 0L

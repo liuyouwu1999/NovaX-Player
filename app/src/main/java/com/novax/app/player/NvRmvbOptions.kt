@@ -117,7 +117,8 @@ internal fun isRmvbTailZoneResume(startPositionMs: Long, reportedLenMs: Long, ta
  * 短路顺序即安全边界：
  * ① 静态复核——EndReached 时刻实时 [lenAtEndMs] 距 [seekTargetMs] ≤[tailZoneMs] → 真终
  *    放行（杀掉 Playing 时 len 未就绪窗口里「真播最后 ≤10s」的假阳性）；lenAtEndMs≤0 跳过
- *    （nearEnd 闸已要求 len>0，此分支防御性保留）；
+ *    （2026-12-30 起真播完时实时 length 读成 0，调用方改传 LengthChanged 记下的时长，
+ *    这里只剩防御）；
  * ② 强形态——[advancedBeyondTarget]=false（seek 后从未有 TimeChanged 超过目标）→ 无论
  *    [wallSinceSeekMs] 判假终（远程代理拉尾延迟不可控，墙钟窗会过期）；
  * ③ 弱形态——墙钟 <[windowMs] 且净推进（[maxTimeSeenMs]−target）<[minRealAdvanceMs]。
