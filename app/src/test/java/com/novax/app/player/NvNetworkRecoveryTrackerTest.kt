@@ -54,12 +54,12 @@ class NvNetworkRecoveryTrackerTest {
     }
 
     @Test
-    fun `onLost 单独不触发恢复`() {
+    fun `onLost 把网络从在线集合拿掉且不触发恢复`() {
         val t = NvNetworkRecoveryTracker<Int>()
         t.baseline(listOf(1))
         t.onLost(1)
-        assertFalse(t.onAvailable(1) && false)   // 已经恢复过一次；这里只断言 onLost 本身不返回任何东西
-        assertEquals(setOf(1), t.onlineSnapshot())
+        assertTrue(t.onlineSnapshot().isEmpty())   // 只更新在线集合，没有任何「恢复」返回值
+        assertTrue(t.onAvailable(1))               // 断过后重新出现 = 恢复
     }
 
     @Test

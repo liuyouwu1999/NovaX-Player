@@ -15,10 +15,13 @@ package com.novax.app.player
  * 预算 [maxAttempts] 防 NAS 长期离线时的无限重试循环。
  */
 class NvAutoReconnect(
-    private val maxAttempts: Int = 3,
+    private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     private val onRetry: () -> Unit,
     private val onAutoRetry: (attempt: Int) -> Unit = {},
 ) {
+    /** 预算上限（外部读提示文案用，避免调用方再写一份常量） */
+    val budget: Int get() = maxAttempts
+
     /** 已自动重试次数（播放成功后归零） */
     var attempts: Int = 0
         private set
@@ -39,7 +42,12 @@ class NvAutoReconnect(
 
     /** 系统网络恢复事件：武装态且预算未耗尽 → 自动重试一次 */
     fun onNetworkAvailable() {
-        if (!armed || attempts >= maxAttempts) return
+        if (!armed) return
+        if (attempts >= maxAttempts) {
+            // 预算耗尽：退出等待态（否则「武装 = 在等网络恢复」的语义与注释不符）
+            armed = false
+            return
+        }
         armed = false
         attempts++
         onAutoRetry(attempts)
@@ -55,5 +63,10 @@ class NvAutoReconnect(
     /** 用户手动重试：与自动重试互斥，等待结果期间退出武装态 */
     fun onManualRetry() {
         armed = false
+    }
+
+    companion object {
+        /** 默认自动重试预算：最多 3 次（配合「网络恢复后将自动重连（最多 3 次）」提示） */
+        const val DEFAULT_MAX_ATTEMPTS = 3
     }
 }

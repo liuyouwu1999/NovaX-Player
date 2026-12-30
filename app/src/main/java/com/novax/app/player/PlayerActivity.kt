@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,9 +176,13 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
     // ——3 次预算跨重试失效、网络「已见集合」也清空，重试必败的文件会再次死循环（独立复审 P1-2）。
     // isNetworkError 记「当前错误是不是网络类」，由 PlayerScreen 报上来；armed 只由状态机管。
     private var autoReconnectNetError by mutableStateOf(false)
+    /** 自动重连已用次数（镜像到 Compose 状态：attempts 本身不是 State，预算归零后错误层
+     *  提示要能跟着回来——独立复审 P2-2） */
+    private var autoReconnectAttempts by mutableIntStateOf(0)
     private val autoReconnect: NvAutoReconnect = NvAutoReconnect(
         onRetry = {
             // 与手动「重试」相同的真重试路径（重建引擎）；错误态与加载态由 restartPlayback 自己置位
+            autoReconnectAttempts = autoReconnect.attempts
             android.util.Log.w("NvPerf", "auto reconnect: retrying")
             restartPlayback()
         },
@@ -676,9 +681,10 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
                             // （否则过了很久再来一次网络 onAvailable 还会对照着旧错误触发重试）
                             autoReconnectNetError = false
                             autoReconnect.onPlaybackStarted()
+                            autoReconnectAttempts = autoReconnect.attempts
                         },
                         onAutoReconnectManual = { autoReconnect.onManualRetry() },
-                        autoReconnectBudgetLeft = autoReconnect.attempts < 3,
+                        autoReconnectBudgetLeft = autoReconnectAttempts < autoReconnect.budget,
                         // 远程目标 = http(s) 或 novax://（SMB/WebDAV/SFTP/Jellyfin 源）；本地路径不是
                         remoteTarget = (lastStart?.url ?: params.url).let {
                             it.startsWith("http://", true) || it.startsWith("https://", true) || it.startsWith("novax://")
@@ -1986,7 +1992,8 @@ class PlayerActivity : androidx.fragment.app.FragmentActivity() {
     /**
      * 网络恢复监听（2026-12-30）。注册一次、随 Activity 存活；Activity 销毁时反注册。
      * 提前用当前在线网络填基线，注册回调时系统立刻补发的那条 onAvailable 因此不会是「恢复」。
-     * 只有 armed（当前错误是网络类）时才去调状态机，其余情况只更新在线集合。
+     * 只有 autoReconnectNetError（当前错误是网络类）时才去调状态机，其余情况只更新在线集合
+     * （状态机内部再按 armed 判断是否真的在等网络恢复）。
      */
     private fun registerAutoReconnectWatch() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
